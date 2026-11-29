@@ -166,8 +166,8 @@ pub async fn read_history(
     let quality = inspect_history_quality(kind, recent_quality_files(&before))?;
     let after = usage_file_state(kind)?;
     anyhow::ensure!(
-        before == after,
-        "Provider session files changed during parsing; retrying after they settle"
+        only_appended(&before, &after),
+        "Provider session files were rewritten during parsing; retrying after they settle"
     );
     ensure_history_quality(quality)?;
     anyhow::ensure!(
@@ -246,7 +246,12 @@ fn candidate_line_is_compatible(kind: ProviderKind, line: &[u8]) -> Option<bool>
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
         return Some(false);
     };
-    if !contains_token_usage(&value) {
+    // Codex writes a `token_usage_record` beside each `token_count` event it already writes,
+    // carrying the same usage. The parser reads the event, so the record is not a candidate.
+    if !contains_token_usage(&value)
+        || kind == ProviderKind::Codex
+            && value.get("type").and_then(serde_json::Value::as_str) == Some("token_usage_record")
+    {
         return None;
     }
     Some(match kind {
@@ -328,6 +333,19 @@ struct FileState {
     modified: Option<SystemTime>,
 }
 
+/// Whether the session files changed during a parse only by growing or by new ones
+/// appearing. The clients append to their logs, so every record such a parse read is still
+/// there and the next parse reads the rest. A file that shrank, went away, or changed at the
+/// same length may have handed the parse records that no longer exist.
+fn only_appended(
+    before: &BTreeMap<PathBuf, FileState>,
+    after: &BTreeMap<PathBuf, FileState>,
+) -> bool {
+    before
+        .iter()
+        .all(|(path, was)| after.get(path).is_some_and(|now| now == was || now.len > was.len))
+}
+
 fn usage_file_state(kind: ProviderKind) -> Result<BTreeMap<PathBuf, FileState>> {
     let mut state = BTreeMap::new();
     for path in usage_files(kind)? {
@@ -390,6 +408,12 @@ mod tests {
     }
 
     #[test]
+    fn quality_check_ignores_the_codex_usage_record_beside_each_token_count() {
+        let record = br#"{"timestamp":"2026-11-15T00:00:00Z","type":"token_usage_record","payload":{"usage":{"input_tokens":10,"output_tokens":2},"turn_token_usage":{"input_tokens":10,"output_tokens":2}}}"#;
+        assert_eq!(candidate_line_is_compatible(ProviderKind::Codex, record), None);
+    }
+
+    #[test]
     fn quality_check_rejects_moved_or_malformed_candidate_records() {
         let moved =
             br#"{"timestamp":"2026-08-15T00:00:00Z","record":{"usage":{"input_tokens":10}}}"#;
@@ -427,6 +451,29 @@ mod tests {
         .expect_err("one quarter failed candidates must reject the refresh");
         assert!(error.to_string().contains("scanned_files=2"));
         assert!(error.to_string().contains("failed=4"));
+    }
+
+    #[test]
+    fn a_parse_stands_when_its_files_were_only_appended_to() {
+        let file = |len, seconds| FileState {
+            len,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+        };
+        let state = |files: &[(&str, FileState)]| {
+            files.iter().map(|(name, state)| (PathBuf::from(name), *state)).collect()
+        };
+        let before = state(&[("a.jsonl", file(10, 1)), ("b.jsonl", file(20, 1))]);
+
+        let appended =
+            state(&[("a.jsonl", file(15, 2)), ("b.jsonl", file(20, 1)), ("new.jsonl", file(5, 2))]);
+        assert!(only_appended(&before, &appended));
+
+        let shrunk = state(&[("a.jsonl", file(5, 2)), ("b.jsonl", file(20, 1))]);
+        let removed = state(&[("a.jsonl", file(10, 1))]);
+        let rewritten = state(&[("a.jsonl", file(10, 2)), ("b.jsonl", file(20, 1))]);
+        for changed in [shrunk, removed, rewritten] {
+            assert!(!only_appended(&before, &changed));
+        }
     }
 
     #[test]

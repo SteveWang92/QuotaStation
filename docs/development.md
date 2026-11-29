@@ -305,8 +305,11 @@ comes from. When running the application locally:
   ten minutes for Claude Code, and immediately whenever Claude Code's session logs change.
 - History refreshes at startup and on manual refresh. A recursive watcher waits two seconds
   after `.jsonl` changes settle, and a full scan every fifteen minutes recovers missed Windows
-  file notifications. The interface updates after the complete refresh rather than showing
-  partially updated totals.
+  file notifications. Changes that arrive during a parse wait for another two quiet seconds.
+  A parse during which the logs only grew is kept, because the next one reads the rest; one
+  during which a log shrank, disappeared or changed without growing is discarded and
+  retried. The interface updates after the complete refresh rather than showing partially
+  updated totals.
 - The Claude Code status-line bridge is installed from the settings page, which registers
   `quotastation.exe --claude-statusline` as that command. Readings then arrive from terminal
   sessions only; the settings card says so when every running session is desktop-hosted.
@@ -336,6 +339,10 @@ price list.
 - Updating the reviewed ccusage revision updates the catalog pin. Refresh the snapshot from
   the revision the new `flake.lock` names, keeping the same model-identifier filter, and
   review the upstream changes, licenses, notices, and the minimal vendored source together.
+  When the update changes the cost of the same tokens — a cache-write or long-context rate
+  computed differently — raise `COST_REVISION` in `src-tauri/src/domain.rs` in the same
+  change, which prices again every stored row the parsers still read; rows whose logs are
+  gone keep their cost. `docs/architecture.md` owns that rule.
 - Between releases, **Settings → Application → Update pricing** downloads the latest
   catalog to `%APPDATA%\me.stevewang.quotastation\pricing-catalog.json`; it is used while
   its LiteLLM commit is newer than the embedded one. Deleting the file returns to the
