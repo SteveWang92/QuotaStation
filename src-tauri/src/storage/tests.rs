@@ -606,6 +606,7 @@ async fn migrations_leave_only_the_tables_the_core_writes() {
     assert_eq!(
         storage.table_names().await.expect("read table names"),
         [
+            "clock_events",
             "daily_usage",
             "devices",
             "hourly_usage",

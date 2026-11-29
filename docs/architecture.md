@@ -260,14 +260,37 @@ A wrong computer clock breaks what a time zone cannot fix: countdowns run agains
 reading dated by it no longer lines up with the reset times the server publishes. Providers
 publish no server time, so the clock can be checked against internet time instead. The check
 is off unless it is switched on in **Settings → General**. When on, the core sends one SNTP
-request to `time.windows.com` at startup and every two hours — the only request QuotaStation
-sends on its own, a 48-byte packet carrying nothing but the computer's current time — and
-applies the measured offset wherever a reading is dated or compared with server time, and to
-the interface's countdowns. A failed check keeps the previous offset and is reported in
-Diagnostics; switching the check off forgets the offset. Timestamps the clients wrote into
+request to `time.windows.com` at startup, every two hours, and whenever the system clock moves
+— the only request QuotaStation sends on its own, a 48-byte packet carrying nothing but the
+computer's current time — and applies the measured offset wherever a reading is dated or
+compared with server time, and to the interface's countdowns. A failed check keeps the
+previous offset and is reported in Diagnostics; switching the check off forgets the offset,
+except during a hold, below, which then waits for the clock or the user. Timestamps the clients wrote into
 their own logs are left as written, because the offset when they were written is unknown.
 Stored readings and restarts do not record whether an offset applied when they were dated, so
 they are never re-dated afterwards.
+
+The core's time is a reference carried forward by Windows' tick count, which counts sleep and
+hibernation and cannot be set, so changing the system clock moves nothing by itself. The
+reference is internet time after a successful check, and the system clock otherwise. Every
+thirty seconds the two clocks are compared, and a system clock more than two minutes out of
+step with the tick count has moved:
+
+- Against internet time, the checked time stands and a new check runs at once.
+- Against the system clock alone, which of the two times is right is unknown, so nothing
+  timestamped is recorded — no read, refresh record, restart, shared-file exchange or
+  retention pass — and the dashboard and quick panel say so. The hold ends when a check
+  succeeds, which is retried every thirty seconds while it lasts, the system clock comes back
+  in step, or the user accepts the new time; the reads it skipped then run. With the check
+  off, Windows stepping a wrong clock right is indistinguishable from a user's change and
+  holds too, which is why the panel says so rather than going quietly stale.
+- The status-line bridge is a separate process, and dates each reading by the system clock
+  and the tick count both. A reading whose two ages agree is moved onto the core's time by
+  that age; one whose ages differ straddles a clock move or a restart of Windows and is set
+  aside until the bridge writes the next.
+
+Each move and its settlement is stored in `clock_events` with the trusted time and how far the
+system clock sat from it, so a stretch of uncertain time can be found later.
 
 ## Changing stored or shared data
 

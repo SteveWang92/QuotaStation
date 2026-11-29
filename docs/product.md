@@ -122,14 +122,20 @@ that file and never from the network. HTTP goes through `ureq` with the Windows 
 
 A wrong system clock is out of reach of the zone setting, and providers publish no server
 time. An opt-in `clock_check` setting, off by default, sends one SNTP request to
-`time.windows.com` at startup and every two hours, carrying no user data — the only request
-QuotaStation sends on a schedule. It uses `std::net::UdpSocket` (a 48-byte packet,
-no new dependency) rather than parsing `w32tm`, whose output is localized, with a five-second
-read timeout because UDP gives no other failure signal. `clock.rs` owns the offset and a
-corrected `now()`, used by the Codex live read, the status-line windows, `Storage::save_live`
-dating and restart detection, and the renderer's countdowns. A failed query keeps the previous
-offset; turning the check off resets it to zero. Diagnostics shows the offset and last check,
-and the dashboard warns above two minutes. Client log timestamps are not shifted.
+`time.windows.com` at startup, every two hours and when the system clock moves, carrying no
+user data — the only request QuotaStation sends on its own. It uses `std::net::UdpSocket` (a
+48-byte packet, no new dependency) rather than parsing `w32tm`, whose output is localized,
+with a five-second read timeout because UDP gives no other failure signal. `clock.rs` owns the
+trusted `now()` — a reference carried forward by Windows' tick count — which dates every
+stored row, sync record, retention cutoff and status-line reading, and drives the renderer's
+countdowns. A failed query keeps the previous offset; turning the check off resets it to zero.
+Diagnostics shows the offset and last check, and the dashboard warns above two minutes. Client
+log timestamps are not shifted.
+
+A system clock that moves while it is the only reference holds every timestamped write
+rather than guessing which time is right, because a wrong row cannot be found afterwards
+while a skipped read is simply made later. `docs/architecture.md` (Clock check) owns what
+ends a hold.
 
 ## 3. Shared product model
 

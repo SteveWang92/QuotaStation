@@ -51,8 +51,12 @@ use storage::Storage;
 /// must never change another program's settings.
 const UNINSTALL_CLEANUP_ARG: &str = "--uninstall-cleanup";
 
-/// How often the clock is checked against internet time while that check is on.
-const CLOCK_CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
+/// How often the system clock is compared with the monotonic one.
+const CLOCK_LOOK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How many comparisons apart the clock is checked against internet time while that check
+/// is on: every two hours.
+const CLOCK_CHECK_LOOKS: u32 = 2 * 60 * 2;
 
 /// Removes the external commands QuotaStation registered in Claude Code, and reports an
 /// exit code only when this process was started by the uninstaller.
@@ -341,7 +345,7 @@ impl AppState {
                 snapshot
             })
             .collect();
-        WorkspaceSnapshot::new(providers)
+        WorkspaceSnapshot::new(providers, settings.clock_check)
     }
 }
 
@@ -562,7 +566,7 @@ async fn backfill_provider(state: &Arc<AppState>, provider: ProviderKind) -> any
     if observations.is_empty() {
         return Ok(());
     }
-    let scanned_at = jiff::Timestamp::now().to_string();
+    let scanned_at = clock::now().to_string();
     state.storage.backfill_resets(provider, &observations, &scanned_at).await?;
     Ok(())
 }
@@ -718,6 +722,10 @@ pub fn run() {
                 interval.tick().await;
                 loop {
                     interval.tick().await;
+                    // Retention decides what is old by the time, so it waits out a hold too.
+                    if clock::held().is_some() {
+                        continue;
+                    }
                     if let Err(error) = retention_storage.run_retention_if_due().await {
                         log::write(format!("normalized data retention failed: {error:#}"));
                     }
@@ -747,15 +755,25 @@ pub fn run() {
                         refresh::refresh_history(&app_handle, &history_state).await;
                     }
                 });
-                // At startup and every two hours; with the check off each tick only confirms
-                // the offset is zero and sends nothing. A clock drifts by seconds a day, so
-                // two hours finds a wrong one long before it matters to a countdown.
+                // The two clocks are compared every half minute, and the check runs at
+                // startup, every two hours, and at once when the system clock moves; with the
+                // check off it sends nothing. A clock drifts by seconds a day, so two hours
+                // finds a wrong one long before it matters to a countdown.
+                let clock_app = app.handle().clone();
                 let clock_state = app.state::<Arc<AppState>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
-                    let mut interval = tokio::time::interval(CLOCK_CHECK_INTERVAL);
-                    loop {
+                    let mut interval = tokio::time::interval(CLOCK_LOOK_INTERVAL);
+                    for look in (0..CLOCK_CHECK_LOOKS).cycle() {
                         interval.tick().await;
-                        clock::refresh_offset(clock_state.settings().clock_check).await;
+                        let before = clock::held();
+                        let moved = clock::look();
+                        let enabled = clock_state.settings().clock_check;
+                        // A hold the check can settle is retried on every look, so one
+                        // failed request on a network still waking up costs half a minute.
+                        if look == 0 || enabled && (moved || clock::held().is_some()) {
+                            clock::refresh_offset(enabled).await;
+                        }
+                        refresh::after_clock_change(&clock_app, &clock_state, before).await;
                     }
                 });
             }
@@ -772,6 +790,7 @@ pub fn run() {
             commands::get_session_costs,
             commands::get_reset_history,
             commands::refresh_now,
+            commands::accept_clock_time,
             commands::get_diagnostics,
             commands::export_diagnostics,
             commands::get_pricing_catalog,

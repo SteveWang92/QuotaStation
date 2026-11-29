@@ -201,7 +201,7 @@ struct Bucket {
 
 /// The version of the stored reading's layout. A reading that states none is read as
 /// version 1.
-const READING_FORMAT_VERSION: u32 = 1;
+const READING_FORMAT_VERSION: u32 = 2;
 
 /// What the bridge stored, and when. The observation time is kept so a reading left behind
 /// by a Claude Code session that ended days ago can be recognised as such.
@@ -210,6 +210,9 @@ struct Reading {
     #[serde(rename = "formatVersion", default)]
     format_version: u32,
     observed_at: i64,
+    /// Windows' tick count when it was observed, which no clock change moves.
+    #[serde(default)]
+    observed_tick_ms: i64,
     five_hour: Option<Bucket>,
     seven_day: Option<Bucket>,
 }
@@ -222,6 +225,25 @@ struct Reading {
 pub fn read_windows() -> Result<Vec<LimitWindow>> {
     let Some(reading) = load_reading()? else { return Ok(Vec::new()) };
     windows_from(&reading, crate::clock::now().as_second())
+}
+
+/// The bridge is a separate process that dates a reading by the system clock and the tick
+/// count both. While the two agree on its age, the reading is moved onto the trusted time by
+/// that age; when they do not, the system clock moved or Windows restarted since it was
+/// written, and it is set aside until the bridge writes the next one. A reading of an
+/// earlier format carries no tick count and is set aside the same way.
+fn load_reading() -> Result<Option<Reading>> {
+    let Some(reading) = load_raw_reading()? else { return Ok(None) };
+    if reading.format_version < READING_FORMAT_VERSION {
+        return Ok(None);
+    }
+    let age_by_clock_ms = jiff::Timestamp::now().as_millisecond() - reading.observed_at * 1_000;
+    let age_by_ticks_ms = crate::clock::monotonic_ms() - reading.observed_tick_ms;
+    if (age_by_clock_ms - age_by_ticks_ms).abs() > crate::clock::MOVE_TOLERANCE_MS {
+        return Ok(None);
+    }
+    let observed_at = (crate::clock::now().as_millisecond() - age_by_ticks_ms).div_euclid(1_000);
+    Ok(Some(Reading { observed_at, ..reading }))
 }
 
 /// When the bridge last recorded a reading, for the interface to explain how current the
@@ -294,7 +316,7 @@ fn window_from(
     }))
 }
 
-fn load_reading() -> Result<Option<Reading>> {
+fn load_raw_reading() -> Result<Option<Reading>> {
     let Some(path) = cache_path() else { return Ok(None) };
     let content = match std::fs::read_to_string(path) {
         Ok(content) => content,
@@ -369,6 +391,7 @@ pub fn run_bridge_if_requested() -> bool {
         let reading = Reading {
             format_version: READING_FORMAT_VERSION,
             observed_at: now,
+            observed_tick_ms: crate::clock::monotonic_ms(),
             five_hour: limits.five_hour,
             seven_day: limits.seven_day,
         };
@@ -1331,6 +1354,7 @@ mod tests {
         Reading {
             format_version: READING_FORMAT_VERSION,
             observed_at: now,
+            observed_tick_ms: 0,
             five_hour: Some(Bucket { used_percentage: Some(23.5), resets_at: Some(now + 3_600) }),
             seven_day: Some(Bucket { used_percentage: Some(41.2), resets_at: Some(now + 86_400) }),
         }

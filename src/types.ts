@@ -163,8 +163,19 @@ export interface PricingCatalog {
 export interface WorkspaceSnapshot {
   providers: ProviderSnapshot[];
   aggregate: CompactStatus;
-  /** How far this computer's clock is behind internet time, in milliseconds; 0 unmeasured. */
+  /** How far the trusted time is ahead of this computer's clock, in milliseconds. */
   clockOffsetMs: number;
+  /** Present while nothing timestamped is recorded because the system clock moved. */
+  clockHold: ClockHold | null;
+}
+
+export interface ClockHold {
+  /** When the system clock was found to have moved, as an ISO instant. */
+  since: string;
+  /** How far the system clock sits ahead of the trusted time, in milliseconds. */
+  systemAheadMs: number;
+  /** Whether a check against internet time can settle it. */
+  checkEnabled: boolean;
 }
 
 /**

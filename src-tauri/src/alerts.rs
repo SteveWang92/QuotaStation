@@ -247,7 +247,7 @@ fn collect_resets(
 /// the wrong answer four days early, and a notification is read once with no window beside it
 /// to check against.
 fn local_moment(epoch: i64) -> Option<String> {
-    written_moment(epoch, jiff::Timestamp::now().as_second())
+    written_moment(epoch, crate::clock::now().as_second())
 }
 
 fn written_moment(epoch: i64, now: i64) -> Option<String> {
@@ -374,7 +374,7 @@ mod tests {
     }
 
     fn workspace(provider: ProviderSnapshot) -> WorkspaceSnapshot {
-        WorkspaceSnapshot::new(vec![provider])
+        WorkspaceSnapshot::new(vec![provider], false)
     }
 
     /// The first review after a start is a baseline, not an announcement: the application

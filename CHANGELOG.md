@@ -7,9 +7,14 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- A moved system clock pauses recording, shown in the quick panel and settled from the dashboard.
+
 ### Fixed
 
 - An old session whose log is gone keeps its cost when one of its models was repriced.
+- Changing the system clock no longer dates stored readings and refreshes with a wrong time.
 
 ## [1.5.2] - 2026-11-29
 

@@ -11,12 +11,16 @@
 //! no server time, so when the user opts in, the offset is measured against internet time
 //! with one SNTP request — the only request QuotaStation sends on its own, carrying no user
 //! data — and [`now`] applies it.
+//!
+//! [`now`] is a reference time carried forward by a monotonic clock that nothing can set, so
+//! a change to the system clock moves nothing until the core accepts it. [`look`] compares the
+//! two clocks; `docs/architecture.md` (Clock check) owns what a move leads to.
 
 use std::{
     net::UdpSocket,
     sync::{
-        RwLock,
-        atomic::{AtomicI64, AtomicU64, Ordering},
+        Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -94,9 +98,214 @@ pub fn hour_key(epoch: i64) -> Option<String> {
     crate::providers::hours::hour_key(epoch.checked_mul(1_000)?, &zone())
 }
 
-/// How far this computer's clock is behind internet time, in milliseconds: add it to the
-/// local clock for the corrected time. Zero until a check has measured it.
-static OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+/// How far the system clock may move against the monotonic one between two looks and still
+/// count as the same clock: wider than any step Windows time sync makes, and the two minutes
+/// past which the interface calls a clock wrong.
+pub const MOVE_TOLERANCE_MS: i64 = 120_000;
+
+/// The time [`now`] is carried forward from: a moment of trusted time and the monotonic
+/// reading taken with it.
+#[derive(Debug, Clone, Copy)]
+struct Reference {
+    trusted_ms: i64,
+    monotonic_ms: i64,
+    /// Measured against internet time, rather than taken from the system clock.
+    checked: bool,
+}
+
+/// What happened to the clock, recorded so a stretch of uncertain time can be found later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockEventKind {
+    /// The system clock moved against the monotonic one.
+    Moved,
+    /// A check against internet time measured the offset.
+    Checked,
+    /// The system clock came back to the trusted time.
+    Returned,
+    /// The user accepted the system clock's new time.
+    Confirmed,
+}
+
+impl ClockEventKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Moved => "moved",
+            Self::Checked => "checked",
+            Self::Returned => "returned",
+            Self::Confirmed => "confirmed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockEvent {
+    pub kind: ClockEventKind,
+    /// The trusted time it happened at, in Unix milliseconds.
+    pub at_ms: i64,
+    /// How far the system clock then sat ahead of the trusted time.
+    pub system_ahead_ms: i64,
+}
+
+/// Why nothing timestamped is being recorded: the system clock moved while it was the only
+/// reference, so which of the two times is right is not known yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hold {
+    /// The trusted time the move was found at, in Unix milliseconds.
+    pub since_ms: i64,
+    /// How far the system clock sits ahead of the trusted time.
+    pub system_ahead_ms: i64,
+}
+
+#[derive(Debug)]
+struct Clock {
+    /// `None` until the first look, when the system clock is all there is.
+    reference: Option<Reference>,
+    /// How far the system clock sat ahead of the trusted time at the last accepted look.
+    system_ahead_ms: i64,
+    hold: Option<Hold>,
+    events: Vec<ClockEvent>,
+}
+
+impl Clock {
+    const fn new() -> Self {
+        Self { reference: None, system_ahead_ms: 0, hold: None, events: Vec::new() }
+    }
+
+    fn trusted_ms(&self, system_ms: i64, monotonic_ms: i64) -> i64 {
+        self.reference.map_or(system_ms, |reference| {
+            reference.trusted_ms + (monotonic_ms - reference.monotonic_ms)
+        })
+    }
+
+    fn take_reference(
+        &mut self,
+        trusted_ms: i64,
+        system_ms: i64,
+        monotonic_ms: i64,
+        checked: bool,
+    ) {
+        self.reference = Some(Reference { trusted_ms, monotonic_ms, checked });
+        self.system_ahead_ms = system_ms - trusted_ms;
+    }
+
+    fn record(&mut self, kind: ClockEventKind, trusted_ms: i64, system_ms: i64) {
+        self.events.push(ClockEvent {
+            kind,
+            at_ms: trusted_ms,
+            system_ahead_ms: system_ms - trusted_ms,
+        });
+    }
+
+    /// One comparison of the two clocks; true when the system clock moved and a check
+    /// against internet time should run now.
+    ///
+    /// A system clock that kept pace is followed, so the trusted time takes Windows time
+    /// sync's small corrections; a checked reference is kept, being the better of the two.
+    /// A move against a checked reference changes nothing but what the next look compares
+    /// against. A move against the system clock itself holds every timestamped write until a
+    /// check, the clock coming back, or the user settles which time is right.
+    fn look(&mut self, system_ms: i64, monotonic_ms: i64) -> bool {
+        let trusted_ms = self.trusted_ms(system_ms, monotonic_ms);
+        let in_line = (system_ms - trusted_ms - self.system_ahead_ms).abs() <= MOVE_TOLERANCE_MS;
+        let checked = self.reference.is_some_and(|reference| reference.checked);
+        if let Some(hold) = &mut self.hold {
+            if in_line {
+                self.hold = None;
+                self.take_reference(system_ms, system_ms, monotonic_ms, false);
+                self.record(ClockEventKind::Returned, system_ms, system_ms);
+            } else {
+                // Moved again while held: the time the user would accept is the latest one.
+                hold.system_ahead_ms = system_ms - trusted_ms;
+            }
+            return false;
+        }
+        if in_line {
+            if !checked {
+                self.take_reference(system_ms, system_ms, monotonic_ms, false);
+            }
+            return false;
+        }
+        self.record(ClockEventKind::Moved, trusted_ms, system_ms);
+        if checked {
+            self.system_ahead_ms = system_ms - trusted_ms;
+        } else {
+            self.hold =
+                Some(Hold { since_ms: trusted_ms, system_ahead_ms: system_ms - trusted_ms });
+        }
+        true
+    }
+
+    /// A measured offset: internet time becomes the reference, which settles any hold.
+    fn checked(&mut self, offset_ms: i64, system_ms: i64, monotonic_ms: i64) {
+        let trusted_ms = system_ms + offset_ms;
+        self.take_reference(trusted_ms, system_ms, monotonic_ms, true);
+        self.hold = None;
+        self.record(ClockEventKind::Checked, trusted_ms, system_ms);
+    }
+
+    /// The check switched off: the system clock is the reference again, unless a hold is
+    /// waiting to learn whether it is right.
+    fn check_off(&mut self, system_ms: i64, monotonic_ms: i64) {
+        if self.hold.is_none() {
+            self.take_reference(system_ms, system_ms, monotonic_ms, false);
+        }
+    }
+
+    /// The user's word that the system clock is right; false when nothing was held.
+    fn confirm(&mut self, system_ms: i64, monotonic_ms: i64) -> bool {
+        if self.hold.take().is_none() {
+            return false;
+        }
+        self.take_reference(system_ms, system_ms, monotonic_ms, false);
+        self.record(ClockEventKind::Confirmed, system_ms, system_ms);
+        true
+    }
+}
+
+static CLOCK: Mutex<Clock> = Mutex::new(Clock::new());
+
+fn with_clock<T>(apply: impl FnOnce(&mut Clock, i64, i64) -> T) -> T {
+    let system_ms = Timestamp::now().as_millisecond();
+    let monotonic_ms = monotonic_ms();
+    let mut clock = CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    apply(&mut clock, system_ms, monotonic_ms)
+}
+
+/// Milliseconds since Windows started, counting time asleep or hibernating as the system
+/// clock does; unlike the system clock, nothing can set it.
+#[cfg(windows)]
+pub fn monotonic_ms() -> i64 {
+    // SAFETY: GetTickCount64 takes nothing and only reads a counter.
+    let ticks = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    ticks as i64
+}
+
+#[cfg(not(windows))]
+pub fn monotonic_ms() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64
+}
+
+/// Compares the system clock with the monotonic one; true when it moved and a check
+/// against internet time should run now.
+pub fn look() -> bool {
+    with_clock(|clock, system_ms, monotonic_ms| clock.look(system_ms, monotonic_ms))
+}
+
+/// Why timestamped writes are held, or `None` while the time is trusted.
+pub fn held() -> Option<Hold> {
+    CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).hold
+}
+
+/// Accepts the system clock's time as right; false when nothing was held.
+pub fn confirm() -> bool {
+    with_clock(|clock, system_ms, monotonic_ms| clock.confirm(system_ms, monotonic_ms))
+}
+
+/// What happened to the clock since the last call, oldest first.
+pub fn take_events() -> Vec<ClockEvent> {
+    std::mem::take(&mut CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).events)
+}
 
 /// Moves on each time the check is switched off, so a measurement already in flight when it
 /// was lands on nothing instead of restoring an offset the user has just turned off.
@@ -128,22 +337,25 @@ const TIME_SERVER_TIMEOUT: Duration = Duration::from_secs(5);
 const NTP_UNIX_OFFSET: i64 = 2_208_988_800;
 const NTP_PACKET_LEN: usize = 48;
 
+/// How far the trusted time sits ahead of the system clock, in milliseconds: add it to the
+/// system clock for [`now`]. Zero while the system clock is the reference and has not moved.
 pub fn offset_ms() -> i64 {
     #[cfg(test)]
     return TEST_OFFSET_MS.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    OFFSET_MS.load(Ordering::Relaxed)
+    with_clock(|clock, system_ms, monotonic_ms| {
+        clock.trusted_ms(system_ms, monotonic_ms) - system_ms
+    })
 }
 
+#[cfg(test)]
 fn store_offset(offset_ms: i64) {
-    #[cfg(test)]
     TEST_OFFSET_MS.with(|current| current.set(offset_ms));
-    OFFSET_MS.store(offset_ms, Ordering::Relaxed);
 }
 
-/// The current time, corrected by the measured offset. This is what a reading is dated by
-/// and what a server's reset time is compared against; a time the clients wrote into their
-/// own logs is left as they wrote it, because the offset at that moment is unknown.
+/// The trusted time. This is what a reading is dated by and what a server's reset time is
+/// compared against; a time the clients wrote into their own logs is left as they wrote it,
+/// because the offset at that moment is unknown.
 pub fn now() -> Timestamp {
     Timestamp::now()
         .checked_add(SignedDuration::from_millis(offset_ms()))
@@ -163,7 +375,9 @@ pub async fn refresh_offset(enabled: bool) {
 async fn refresh_offset_with(enabled: bool, query: fn() -> Result<i64>) {
     if !enabled {
         SWITCHED_OFF.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
         store_offset(0);
+        with_clock(|clock, system_ms, monotonic_ms| clock.check_off(system_ms, monotonic_ms));
         if let Ok(mut check) = CHECK.write() {
             *check = ClockCheck::default();
         }
@@ -177,10 +391,14 @@ async fn refresh_offset_with(enabled: bool, query: fn() -> Result<i64>) {
     if SWITCHED_OFF.load(Ordering::Relaxed) != switched_off {
         return;
     }
-    let checked_at = Timestamp::now().to_string();
     match measured {
         Ok(offset) => {
+            #[cfg(test)]
             store_offset(offset);
+            with_clock(|clock, system_ms, monotonic_ms| {
+                clock.checked(offset, system_ms, monotonic_ms);
+            });
+            let checked_at = now().to_string();
             crate::log::write(format!("clock checked against internet time: offset {offset}ms"));
             if let Ok(mut check) = CHECK.write() {
                 *check = ClockCheck { last_checked_at: Some(checked_at), error: None };
@@ -362,5 +580,92 @@ mod tests {
         };
         tokio::join!(refresh_offset_with(true, slow_answer), switch_off);
         assert_eq!(offset_ms(), 0);
+    }
+
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 24 * 60 * MINUTE;
+    /// A moment of true time the clocks below start from.
+    const START: i64 = 1_800_000_000_000;
+
+    /// A clock that has looked once, at `START` on the system clock and nought on the
+    /// monotonic one.
+    fn started() -> Clock {
+        let mut clock = Clock::new();
+        assert!(!clock.look(START, 0));
+        clock
+    }
+
+    #[test]
+    fn a_system_clock_that_keeps_pace_is_followed_and_holds_nothing() {
+        let mut clock = started();
+        // Windows time sync nudges the clock by a few seconds between looks.
+        assert!(!clock.look(START + MINUTE + 3_000, MINUTE));
+        assert_eq!(clock.trusted_ms(START + MINUTE + 3_000, MINUTE), START + MINUTE + 3_000);
+        assert_eq!(clock.hold, None);
+        assert!(clock.events.is_empty());
+    }
+
+    #[test]
+    fn a_moved_system_clock_holds_writes_until_it_comes_back() {
+        let mut clock = started();
+        // Set three weeks back, half a minute after the first look.
+        let wrong = START + 30_000 - 21 * DAY;
+        assert!(clock.look(wrong, 30_000), "a move asks for a check");
+        assert_eq!(clock.trusted_ms(wrong, 30_000), START + 30_000, "the trusted time runs on");
+        let hold = clock.hold.expect("timestamped writes are held");
+        assert_eq!(hold.since_ms, START + 30_000);
+        assert_eq!(hold.system_ahead_ms, -21 * DAY);
+
+        // Still wrong a minute later: still held, and no second move is recorded.
+        assert!(!clock.look(wrong + MINUTE, 90_000));
+        assert!(clock.hold.is_some());
+        // Moved again, three hours fast this time: the hold describes the time on the clock.
+        assert!(!clock.look(START + 100_000 + 3 * 60 * MINUTE, 100_000));
+        assert_eq!(clock.hold.map(|hold| hold.system_ahead_ms), Some(3 * 60 * MINUTE));
+
+        // Put right again.
+        assert!(!clock.look(START + 2 * MINUTE, 2 * MINUTE));
+        assert_eq!(clock.hold, None);
+        let kinds: Vec<_> = clock.events.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, [ClockEventKind::Moved, ClockEventKind::Returned]);
+    }
+
+    #[test]
+    fn a_check_settles_a_hold_and_its_time_outlasts_a_later_move() {
+        let mut clock = started();
+        let ahead = START + MINUTE + 24 * DAY;
+        assert!(clock.look(ahead, MINUTE));
+        // Internet time says the system clock is 24 days fast.
+        clock.checked(-24 * DAY, ahead, MINUTE);
+        assert_eq!(clock.hold, None);
+        assert_eq!(clock.trusted_ms(ahead + MINUTE, 2 * MINUTE), START + 2 * MINUTE);
+
+        // Put back while the stale offset would still apply: the trusted time is unmoved and
+        // nothing is held, because the checked reference never followed the system clock.
+        let right = START + 3 * MINUTE;
+        assert!(clock.look(right, 3 * MINUTE));
+        assert_eq!(clock.trusted_ms(right, 3 * MINUTE), right);
+        assert_eq!(clock.hold, None);
+        // The new distance is what the next look compares against.
+        assert!(!clock.look(right + MINUTE, 4 * MINUTE));
+    }
+
+    #[test]
+    fn the_user_can_accept_the_moved_time() {
+        let mut clock = started();
+        let corrected = START + MINUTE + 3 * 60 * MINUTE;
+        assert!(clock.look(corrected, MINUTE));
+        assert!(clock.confirm(corrected, MINUTE));
+        assert_eq!(clock.hold, None);
+        assert_eq!(clock.trusted_ms(corrected + MINUTE, 2 * MINUTE), corrected + MINUTE);
+        assert!(!clock.confirm(corrected + MINUTE, 2 * MINUTE), "nothing is left to accept");
+    }
+
+    #[test]
+    fn switching_the_check_off_keeps_a_hold_waiting() {
+        let mut clock = started();
+        assert!(clock.look(START + MINUTE - DAY, MINUTE));
+        clock.check_off(START + MINUTE - DAY, MINUTE);
+        assert!(clock.hold.is_some());
     }
 }

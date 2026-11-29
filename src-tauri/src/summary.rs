@@ -159,7 +159,7 @@ fn summary_path() -> Option<std::path::PathBuf> {
 /// summary that cannot be written must never become a second fault to report, and the
 /// application's own surfaces already have the data.
 pub fn publish(workspace: &WorkspaceSnapshot, weeks: &[WeekTotals]) {
-    let summary = summarize(workspace, jiff::Timestamp::now().as_second(), weeks);
+    let summary = summarize(workspace, crate::clock::now().as_second(), weeks);
     let Some(path) = summary_path() else { return };
     let Ok(content) = serde_json::to_string(&summary) else { return };
     // A refresh and a status-line render can coincide, so a reader must never see a
@@ -239,6 +239,7 @@ mod tests {
             aggregate: crate::domain::aggregate_status(std::slice::from_ref(&codex)),
             providers: vec![codex],
             clock_offset_ms: 0,
+            clock_hold: None,
         }
     }
 
