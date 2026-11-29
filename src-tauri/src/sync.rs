@@ -99,7 +99,7 @@ pub async fn run(state: &Arc<AppState>) -> SharedFolderDiagnostics {
     }
     failures.extend(import_others(state, folder, &device_id).await);
 
-    let completed_at = jiff::Timestamp::now().to_string();
+    let completed_at = crate::clock::now().to_string();
     // The folder itself is never named here: the whole point of the shared folder is that
     // it lives wherever the user's sync client keeps it.
     crate::log::write(if failures.is_empty() {
@@ -367,7 +367,7 @@ async fn import_one(
                 resets: &published.resets,
                 local_id,
             },
-            &jiff::Timestamp::now().to_string(),
+            &crate::clock::now().to_string(),
         )
         .await?;
     anyhow::ensure!(same_zone, "usage aggregated in {} rather than {timezone}", published.timezone);

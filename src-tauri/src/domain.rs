@@ -539,15 +539,38 @@ impl ProviderSnapshot {
 pub struct WorkspaceSnapshot {
     pub providers: Vec<ProviderSnapshot>,
     pub aggregate: CompactStatus,
-    /// How far this computer's clock is behind internet time, in milliseconds, so the
-    /// renderer's countdowns run on the corrected clock too. Zero when unmeasured.
+    /// How far the core's trusted time is ahead of this computer's clock, in milliseconds,
+    /// so the renderer's countdowns run on the trusted time too: the measured offset after a
+    /// check, the move itself during a hold, and zero otherwise.
     pub clock_offset_ms: i64,
+    /// Present while nothing timestamped is recorded because the system clock moved.
+    #[serde(default)]
+    pub clock_hold: Option<ClockHold>,
+}
+
+/// Why nothing timestamped is being recorded, for the surfaces to say so.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClockHold {
+    /// When the system clock was found to have moved, by the trusted time.
+    pub since: String,
+    /// How far the system clock now sits ahead of the trusted time, in milliseconds.
+    pub system_ahead_ms: i64,
+    /// Whether a check against internet time can settle it.
+    pub check_enabled: bool,
 }
 
 impl WorkspaceSnapshot {
-    pub fn new(providers: Vec<ProviderSnapshot>) -> Self {
+    pub fn new(providers: Vec<ProviderSnapshot>, check_enabled: bool) -> Self {
         let aggregate = aggregate_status(&providers);
-        Self { providers, aggregate, clock_offset_ms: crate::clock::offset_ms() }
+        let clock_hold = crate::clock::held().map(|hold| ClockHold {
+            since: jiff::Timestamp::from_millisecond(hold.since_ms)
+                .unwrap_or_else(|_| crate::clock::now())
+                .to_string(),
+            system_ahead_ms: hold.system_ahead_ms,
+            check_enabled,
+        });
+        Self { providers, aggregate, clock_offset_ms: crate::clock::offset_ms(), clock_hold }
     }
 }
 
@@ -732,7 +755,7 @@ mod tests {
     #[test]
     fn an_empty_workspace_still_reports_a_status() {
         assert_eq!(
-            WorkspaceSnapshot::new(Vec::new()).aggregate.level,
+            WorkspaceSnapshot::new(Vec::new(), false).aggregate.level,
             CompactStatusLevel::Unavailable
         );
     }

@@ -12,7 +12,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { TaskbarWidget } from "./components/TaskbarWidget";
 import { UsageSummary } from "./components/UsageSummary";
 import { errorMessage } from "./errors";
-import { formatClockOffset } from "./format";
+import { formatClockHold, formatClockOffset } from "./format";
 import { statusColor, watchTheme } from "./theme";
 import type { DiagnosticsSnapshot, ProviderSnapshot, WorkspaceSnapshot } from "./types";
 import { useSnapshot } from "./useSnapshot";
@@ -136,6 +136,17 @@ function Dashboard() {
     }
   }, [loadDiagnostics, reload]);
 
+  // The core publishes the snapshot without the hold and catches up on the skipped reads.
+  const acceptClockTime = useCallback(async () => {
+    logActivity("new clock time accepted on the dashboard");
+    try {
+      await invoke("accept_clock_time");
+      setRefreshError(null);
+    } catch (error) {
+      setRefreshError(errorMessage(error));
+    }
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     const stops: Array<() => void> = [];
@@ -242,8 +253,16 @@ function Dashboard() {
       ) : (
         <>
           {/* A clock this far off makes every countdown and every reading's time wrong by
-              as much, which is worth saying above everything it affects. */}
-          {formatClockOffset(workspace.clockOffsetMs) ? (
+              as much, which is worth saying above everything it affects. A held clock says
+              why nothing is being recorded instead, the offset being the move itself. */}
+          {workspace.clockHold ? (
+            <div className="clock-banner" role="status">
+              <p>{formatClockHold(workspace.clockHold)}.</p>
+              <button type="button" onClick={acceptClockTime}>
+                Accept the new time
+              </button>
+            </div>
+          ) : formatClockOffset(workspace.clockOffsetMs) ? (
             <p className="clock-banner" role="status">
               {formatClockOffset(workspace.clockOffsetMs)}. Countdowns are corrected; fix the
               Windows clock to correct the times Codex and Claude Code record.

@@ -225,6 +225,19 @@ pub(crate) async fn refresh_now(
     Ok(refresh::refresh_all(&app, state.inner()).await)
 }
 
+/// The user's word that the system clock's new time is right, which ends a hold.
+#[tauri::command]
+pub(crate) async fn accept_clock_time(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let before = crate::clock::held();
+    if crate::clock::confirm() {
+        refresh::after_clock_change(&app, state.inner(), before).await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn get_pricing_catalog() -> crate::pricing::PricingCatalog {
     crate::pricing::catalog()
@@ -474,7 +487,9 @@ pub(crate) async fn set_app_settings(
         let check_state = state.inner().clone();
         let enabled = updated.clock_check;
         tauri::async_runtime::spawn(async move {
+            let before = crate::clock::held();
             crate::clock::refresh_offset(enabled).await;
+            refresh::after_clock_change(&check_app, &check_state, before).await;
             refresh::republish(&check_app, &check_state).await;
         });
     }

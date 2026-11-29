@@ -173,6 +173,21 @@ impl Storage {
         Ok(())
     }
 
+    pub async fn record_clock_events(&self, events: &[crate::clock::ClockEvent]) -> Result<()> {
+        for event in events {
+            let occurred_at = jiff::Timestamp::from_millisecond(event.at_ms)?.to_string();
+            sqlx::query(
+                "INSERT INTO clock_events (kind, occurred_at, system_ahead_ms) VALUES (?, ?, ?)",
+            )
+            .bind(event.kind.key())
+            .bind(occurred_at)
+            .bind(event.system_ahead_ms)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn load_snapshot(&self, provider: ProviderKind) -> Result<ProviderSnapshot> {
         let provider_id = self.provider_id(provider).await?;
         let instance = sqlx::query(

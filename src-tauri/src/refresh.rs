@@ -15,9 +15,9 @@ const STORAGE_FALLBACK: &str = "Local storage write failed";
 const RESET_HISTORY_FALLBACK: &str = "Quota reset history unavailable";
 
 /// Refreshes every enabled provider at once. A provider that fails leaves the others
-/// untouched, so one broken client never blanks the whole display. A demo instance reads no
-/// provider at all — the two readers below decline, and every caller still republishes the
-/// seeded snapshot, so a refresh a screenshot session performs by hand changes nothing.
+/// untouched, so one broken client never blanks the whole display. A demo instance, or one
+/// whose clock is held, reads no provider at all — the two readers below decline, and every
+/// caller still republishes the snapshot, so a refresh asked for by hand changes nothing.
 pub async fn refresh_all(app: &AppHandle, state: &Arc<AppState>) -> WorkspaceSnapshot {
     let _publish_guard = state.refresh_publish_lock.lock().await;
     // A client can be installed, or signed in for the first time, while this is running.
@@ -50,8 +50,40 @@ pub async fn refresh_history(app: &AppHandle, state: &Arc<AppState>) {
     let _ = app.emit("history-updated", ());
 }
 
+/// Whether reads may record anything. A demo instance reads nothing, and while the clock is
+/// held every row a read would write would carry a time nobody can vouch for.
+fn reads_recorded() -> bool {
+    !demo::requested() && crate::clock::held().is_none()
+}
+
+/// Stores and logs what happened to the clock, publishes a hold starting, changing or
+/// ending, and catches up on the reads a hold skipped once it ends.
+pub async fn after_clock_change(
+    app: &AppHandle,
+    state: &Arc<AppState>,
+    before: Option<crate::clock::Hold>,
+) {
+    let events = crate::clock::take_events();
+    for event in &events {
+        crate::log::write(format!(
+            "clock {}: system clock {}ms ahead of the trusted time",
+            event.kind.key(),
+            event.system_ahead_ms
+        ));
+    }
+    if let Err(error) = state.storage.record_clock_events(&events).await {
+        crate::log::write(format!("clock events not recorded: {error:#}"));
+    }
+    let after = crate::clock::held();
+    if before.is_some() && after.is_none() {
+        refresh_all(app, state).await;
+    } else if before != after || !events.is_empty() {
+        republish(app, state).await;
+    }
+}
+
 async fn refresh_live_for(state: &Arc<AppState>, providers: &[ProviderKind]) {
-    if demo::requested() {
+    if !reads_recorded() {
         return;
     }
     let _guard = state.live_refresh_lock.lock().await;
@@ -73,7 +105,7 @@ async fn refresh_live_for(state: &Arc<AppState>, providers: &[ProviderKind]) {
 }
 
 async fn refresh_history_for(state: &Arc<AppState>, providers: &[ProviderKind]) {
-    if demo::requested() {
+    if !reads_recorded() {
         return;
     }
     let _guard = state.history_refresh_lock.lock().await;
