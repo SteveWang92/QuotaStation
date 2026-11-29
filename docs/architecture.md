@@ -102,10 +102,11 @@ at the current catalog. A parser update that leaves costs alone keeps every sett
 A session row stored before it recorded its models, while its tokens are unchanged, is priced
 in full when some of its models priced now add up to its stored total: those cost what they
 did, and the rest are the ones that catalog could not price. When none do, a model has been
-repriced since and the row keeps its total. Once the session's log is gone, the same test is
-made against this machine's day rows: a model whose tokens are the whole of its day row on a
-day the session spans takes that row's settled cost, which gives what its other models cost
-too.
+repriced since and the row keeps its total for good. When the session's log is gone before
+either, the same test is made once against this machine's day rows: a model whose tokens are
+the whole of its day row on a day the session spans takes that row's settled cost, which
+gives what its other models cost too. Each row states which of these its model costs are —
+a real split, a total still scaled across its models, or a total kept — in `split_kind`.
 
 Every session the parsers read is stored on its own as well as in the day it belongs to:
 its cost from the catalog, its tokens, its models, and the span from its first entry to its

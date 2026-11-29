@@ -313,12 +313,35 @@ async fn store_unsplit_session(storage: &Storage, session_id: &str, models: &[(&
         .save_session_costs(CODEX, &[priced_session(session_id, models)], "2026-09-23T15:00:00Z")
         .await
         .expect("store the session");
-    sqlx::query("UPDATE session_costs SET pricing_catalog_revision = ? WHERE session_id = ?")
-        .bind("ba917681461b1ad04d30f91da26e75b3521996f3")
+    sqlx::query("UPDATE session_costs SET split_kind = 'scaled' WHERE session_id = ?")
         .bind(session_id)
         .execute(&storage.pool)
         .await
-        .expect("date the session to the catalog that stored totals only");
+        .expect("mark the session's split as its total scaled");
+}
+
+/// Stores a day on which each of the given models ran in the session at `2026-09-23T05:00Z`
+/// alone, at the cost given.
+async fn store_session_day(storage: &Storage, models: &[(&str, u64, f64)]) {
+    let started = "2026-09-23T05:00:00Z".parse::<jiff::Timestamp>().expect("an instant");
+    let date = crate::clock::day_key(started.as_second()).expect("the session's day");
+    let history = HistorySnapshot {
+        days: vec![HistoryDay {
+            model_rows: models
+                .iter()
+                .map(|&(model, tokens, cost_usd)| ModelUsageRow {
+                    cost_usd,
+                    ..day(&date, model, tokens).model_rows[0].clone()
+                })
+                .collect(),
+            ..day(&date, models[0].0, models.iter().map(|model| model.1).sum())
+        }],
+        hours: Vec::new(),
+    };
+    storage
+        .save_history(CODEX, &history, "Australia/Sydney", "2026-09-24T15:00:00Z")
+        .await
+        .expect("save the day");
 }
 
 #[tokio::test]
@@ -395,6 +418,38 @@ async fn a_total_stored_without_its_split_is_completed_from_its_day_once_its_log
             .expect("store a parse that no longer names the session");
         assert!((stored_session_cost(&storage, "deleted").await - 3.0).abs() < 1e-9);
     }
+}
+
+#[tokio::test]
+async fn a_total_kept_because_a_model_was_repriced_stays_kept_once_its_log_is_gone() {
+    let (storage, _database) = open_storage().await;
+    // The old catalog priced Opus 5 alone at 2.0, the price its day still holds; today's
+    // prices it at 1.5 and Opus 5.5 at 1.0, so no part of them reaches the stored total.
+    store_unsplit_session(
+        &storage,
+        "repriced",
+        &[("claude-opus-5", 100, 1.2), ("claude-opus-5-5", 50, 0.8)],
+    )
+    .await;
+    store_session_day(&storage, &[("claude-opus-5", 100, 2.0), ("claude-opus-5-5", 50, 0.0)]).await;
+    storage
+        .save_session_costs(
+            CODEX,
+            &[priced_session(
+                "repriced",
+                &[("claude-opus-5", 100, 1.5), ("claude-opus-5-5", 50, 1.0)],
+            )],
+            "2026-11-24T15:00:00Z",
+        )
+        .await
+        .expect("store the session while its log is read");
+    assert_eq!(stored_session_cost(&storage, "repriced").await, 2.0);
+
+    storage
+        .save_session_costs(CODEX, &[], "2026-11-25T15:00:00Z")
+        .await
+        .expect("store a parse that no longer names the session");
+    assert_eq!(stored_session_cost(&storage, "repriced").await, 2.0);
 }
 
 #[tokio::test]

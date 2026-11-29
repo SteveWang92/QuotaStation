@@ -7,6 +7,10 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- An old session whose log is gone keeps its cost when one of its models was repriced.
+
 ## [1.5.2] - 2026-11-29
 
 ### Fixed
