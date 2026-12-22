@@ -767,6 +767,9 @@ pub fn run() {
                         interval.tick().await;
                         let before = clock::held();
                         let moved = clock::look();
+                        // A hold this look starts may end in the check below, and the reads
+                        // it skipped in between are still owed.
+                        let before = before.or(clock::held());
                         let enabled = clock_state.settings().clock_check;
                         // A hold the check can settle is retried on every look, so one
                         // failed request on a network still waking up costs half a minute.

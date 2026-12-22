@@ -333,6 +333,9 @@ static CHECK: RwLock<ClockCheck> = RwLock::new(ClockCheck { last_checked_at: Non
 const TIME_SERVER: &str = "time.windows.com:123";
 /// UDP reports nothing when an answer never comes, so the wait is bounded.
 const TIME_SERVER_TIMEOUT: Duration = Duration::from_secs(5);
+/// How far the system clock may step during a check before its answer is discarded: above the
+/// tick count's resolution, and well inside [`MOVE_TOLERANCE_MS`].
+const CHECK_STEP_TOLERANCE_MS: i64 = 1_000;
 /// Seconds from the NTP epoch, 1900, to the Unix one.
 const NTP_UNIX_OFFSET: i64 = 2_208_988_800;
 const NTP_PACKET_LEN: usize = 48;
@@ -384,10 +387,21 @@ async fn refresh_offset_with(enabled: bool, query: fn() -> Result<i64>) {
         return;
     }
     let switched_off = SWITCHED_OFF.load(Ordering::Relaxed);
+    let started = with_clock(|_, system_ms, monotonic_ms| system_ms - monotonic_ms);
     let measured = tokio::task::spawn_blocking(query)
         .await
         .map_err(anyhow::Error::from)
-        .and_then(|result| result);
+        .and_then(|result| result)
+        .and_then(|offset| {
+            // The offset is measured with the system clock at both ends, so a step in
+            // between makes it wrong by up to the whole step.
+            let ended = with_clock(|_, system_ms, monotonic_ms| system_ms - monotonic_ms);
+            anyhow::ensure!(
+                (ended - started).abs() <= CHECK_STEP_TOLERANCE_MS,
+                "the system clock changed during the check"
+            );
+            Ok(offset)
+        });
     if SWITCHED_OFF.load(Ordering::Relaxed) != switched_off {
         return;
     }

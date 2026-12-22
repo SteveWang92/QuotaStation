@@ -329,6 +329,12 @@ impl PricingMap {
                 .and_then(|entry| entry.fast)
                 .or_else(|| fast_multiplier_overrides.multiplier_for(&model))
                 .unwrap_or(1.0);
+            // A GPT model without a cache-write rate bills cache writes as plain input.
+            let (cache_create_default, cache_create_above_default) = if model.starts_with("gpt-") {
+                (input, pricing.input_cost_per_token_above_200k_tokens)
+            } else {
+                (input * 1.25, None)
+            };
             self.entries.insert(
                 model.clone(),
                 Pricing {
@@ -336,13 +342,14 @@ impl PricingMap {
                     output,
                     cache_create: pricing
                         .cache_creation_input_token_cost
-                        .unwrap_or(input * 1.25),
+                        .unwrap_or(cache_create_default),
                     cache_read: pricing.cache_read_input_token_cost.unwrap_or(input * 0.1),
                     cache_read_explicit,
                     input_above_200k: pricing.input_cost_per_token_above_200k_tokens,
                     output_above_200k: pricing.output_cost_per_token_above_200k_tokens,
                     cache_create_above_200k: pricing
-                        .cache_creation_input_token_cost_above_200k_tokens,
+                        .cache_creation_input_token_cost_above_200k_tokens
+                        .or(cache_create_above_default),
                     cache_read_above_200k: pricing.cache_read_input_token_cost_above_200k_tokens,
                     long_context_threshold: pricing.long_context_threshold,
                     fast_multiplier,
@@ -1411,12 +1418,14 @@ fn builtin_long_context_rates(base_model: &str) -> Option<LongContextRates> {
 /// long-context tier. Codex aggregates per-model token sums before pricing is
 /// applied, so each request's tier must be decided during aggregation from the
 /// model's own threshold rather than a single global constant. This returns the
-/// OpenAI boundary for every GPT model, since the catalog publishes no other
-/// one for them, and falls back to the default 200K boundary used for LiteLLM
+/// OpenAI boundary for every GPT model and the 100K one for Claude Haiku 5.5,
+/// under any provider prefix, since those are the ones the catalog publishes, and falls back to the default 200K boundary used for LiteLLM
 /// `*_above_200k_tokens` data.
 pub fn long_context_split_threshold(model: &str) -> u64 {
-    if model.starts_with("gpt-") {
+    if model.contains("gpt-") {
         OPENAI_LONG_CONTEXT_THRESHOLD_TOKENS
+    } else if model.contains("claude-haiku-5-5") {
+        100_000
     } else {
         DEFAULT_LONG_CONTEXT_THRESHOLD_TOKENS
     }
@@ -2217,6 +2226,8 @@ mod tests {
         assert_eq!(gpt_55.output_above_200k, Some(45e-6));
         assert_eq!(gpt_55.cache_read_above_200k, Some(1e-6));
         assert_eq!(gpt_55.long_context_threshold, Some(272_000));
+        assert_eq!(gpt_55.cache_create, 5e-6);
+        assert_eq!(gpt_55.cache_create_above_200k, Some(10e-6));
 
         let gpt_54 = pricing.find("gpt-5.4").unwrap();
         assert_eq!(gpt_54.input_above_200k, Some(5e-6));
@@ -2284,6 +2295,8 @@ mod tests {
         // Models without a built-in tier fall back to the 200K default used for
         // LiteLLM `*_above_200k_tokens` data.
         assert_eq!(long_context_split_threshold("claude-sonnet-4"), 200_000);
+        assert_eq!(long_context_split_threshold("claude-haiku-5-5"), 100_000);
+        assert_eq!(long_context_split_threshold("openai/gpt-6.2-sol"), 272_000);
     }
 
     #[test]

@@ -21,7 +21,7 @@ QuotaStation includes source code and data from the projects below.
   core reads LiteLLM's 100K and 272K tiers and selects them by the whole prompt, cached
   tokens included, prices GPT and Claude models from the catalog before its built-in
   table, and takes its fast-mode multipliers from upstream revision
-  `1d5e8a8c5b27160a1cbe1e4e4e16aa8524424411`
+  `1d5e8a8c5b27160a1cbe1e4e4e16aa8524424411`, adding GPT-6.2 and GPT-6.3
 
 The vendored subset omits upstream tests and `insta` snapshot fixtures because they are not
 part of QuotaStation's dependency build. They remain available from the pinned upstream

@@ -10,7 +10,10 @@
 		"gpt-6-sol": 2.0,
 		"gpt-6.1-sol": 2.0,
 		"gpt-6.1-terra": 2.0,
-		"gpt-6-luna": 2.0
+		"gpt-6-luna": 2.0,
+		"gpt-6.2-astra": 2.0,
+		"gpt-6.2-sol": 2.0,
+		"gpt-6.3-astra": 2.0
 	},
 	"normalized_prefix": {
 		"claude-opus-4-6": 6.0,
