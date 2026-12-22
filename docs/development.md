@@ -347,10 +347,13 @@ price list.
   catalog to `%APPDATA%\me.stevewang.quotastation\pricing-catalog.json`; it is used while
   its LiteLLM commit is newer than the embedded one. Deleting the file returns to the
   embedded catalog on the next start.
-- A new model can be priced without moving the parsers: copy only the `litellm` node from
-  the latest upstream ccusage `flake.lock` and refresh the snapshot from that revision. The
+- A new model can be priced without moving the parsers: set `rev` and `lastModified` of the
+  `litellm` node to the LiteLLM commit the latest upstream ccusage `flake.lock` pins and that
+  commit's date in Unix seconds, and refresh the snapshot from that revision. The
   snapshot is the upstream file filtered by ccusage's `is_embedded_model` prefixes and
-  written with one-space indentation and sorted keys.
+  written with one-space indentation and sorted keys. Check the new models for
+  `*_above_<N>k_tokens` fields: the vendored core reads the 100K, 200K and 272K tiers, and
+  any other boundary would be priced at the base rate.
 - A new catalog fills in what the previous one could not price on the first history
   refresh, and leaves every cost already stored as it was; `docs/architecture.md` owns that
   rule.

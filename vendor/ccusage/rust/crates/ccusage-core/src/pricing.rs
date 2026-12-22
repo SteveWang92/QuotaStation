@@ -101,6 +101,8 @@ struct LiteLlmPricing {
     cache_read_input_token_cost_above_200k_tokens: Option<f64>,
     max_input_tokens: Option<u64>,
     provider_specific_entry: Option<ProviderSpecificEntry>,
+    /// Set by `lift_whole_request_tier`; LiteLLM states the boundary in the field names.
+    long_context_threshold: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +120,7 @@ struct CompactLiteLlmPricing {
     oa: Option<f64>,
     cca: Option<f64>,
     cra: Option<f64>,
+    lt: Option<u64>,
     ctx: Option<u64>,
     fast: Option<f64>,
 }
@@ -232,7 +235,23 @@ impl PricingMap {
         let mut map = Self::default();
         let fast_multiplier_overrides = FastMultiplierOverrides::load();
         map.load_json_with_overrides(BUILD_TIME_PRICING_JSON, &fast_multiplier_overrides);
+        // The built-in table only fills in GPT and Claude models the catalog misses, so a
+        // repriced one follows the catalog. Its other rows correct what the catalog omits.
+        let follows_catalog =
+            |model: &String| model.starts_with("gpt-") || model.starts_with("claude-");
+        let catalog = map.entries.clone();
+        let catalog_limits = map.context_limits.clone();
         map.put_builtin_pricing(&fast_multiplier_overrides);
+        map.entries.extend(
+            catalog
+                .into_iter()
+                .filter(|(model, _)| follows_catalog(model)),
+        );
+        map.context_limits.extend(
+            catalog_limits
+                .into_iter()
+                .filter(|(model, _)| follows_catalog(model)),
+        );
         map.apply_builtin_long_context_rates();
         // Resolve models that LiteLLM and the built-in table miss from the
         // embedded models.dev snapshot. This works offline, unlike the network
@@ -325,7 +344,7 @@ impl PricingMap {
                     cache_create_above_200k: pricing
                         .cache_creation_input_token_cost_above_200k_tokens,
                     cache_read_above_200k: pricing.cache_read_input_token_cost_above_200k_tokens,
-                    long_context_threshold: None,
+                    long_context_threshold: pricing.long_context_threshold,
                     fast_multiplier,
                 },
             );
@@ -1198,17 +1217,45 @@ fn parse_litellm_pricing(value: Value) -> Option<LiteLlmPricing> {
             output_cost_per_token_above_200k_tokens: compact.oa,
             cache_creation_input_token_cost_above_200k_tokens: compact.cca,
             cache_read_input_token_cost_above_200k_tokens: compact.cra,
+            long_context_threshold: compact.lt,
             max_input_tokens: compact.ctx,
             provider_specific_entry: compact
                 .fast
                 .map(|fast| ProviderSpecificEntry { fast: Some(fast) }),
         });
     }
+    let mut value = value;
+    lift_whole_request_tier(&mut value);
     let pricing = serde_json::from_value::<LiteLlmPricing>(value).ok()?;
     pricing
         .input_cost_per_token
         .zip(pricing.output_cost_per_token)
         .map(|_| pricing)
+}
+
+/// Moves a tier that switches the whole request (`*_above_100k_tokens` on Claude Haiku 5.5,
+/// `*_above_272k_tokens` on GPT) into the `*_above_200k_tokens` fields, with its boundary
+/// beside it.
+fn lift_whole_request_tier(value: &mut Value) {
+    let Value::Object(fields) = value else {
+        return;
+    };
+    for (tier, threshold) in [("100k", 100_000_u64), ("272k", 272_000)] {
+        for rate in [
+            "input_cost_per_token",
+            "output_cost_per_token",
+            "cache_creation_input_token_cost",
+            "cache_read_input_token_cost",
+        ] {
+            if let Some(cost) = fields
+                .remove(&format!("{rate}_above_{tier}_tokens"))
+                .filter(|cost| !cost.is_null())
+            {
+                fields.insert(format!("{rate}_above_200k_tokens"), cost);
+                fields.insert("long_context_threshold".to_string(), threshold.into());
+            }
+        }
+    }
 }
 
 fn parse_models_dev_json(json: &str) -> Option<ModelsDevJson> {
@@ -1364,13 +1411,15 @@ fn builtin_long_context_rates(base_model: &str) -> Option<LongContextRates> {
 /// long-context tier. Codex aggregates per-model token sums before pricing is
 /// applied, so each request's tier must be decided during aggregation from the
 /// model's own threshold rather than a single global constant. This returns the
-/// same value `apply_builtin_long_context_rates` stamps onto
-/// `Pricing::long_context_threshold`, and falls back to the default 200K
-/// boundary used for LiteLLM `*_above_200k_tokens` data.
+/// OpenAI boundary for every GPT model, since the catalog publishes no other
+/// one for them, and falls back to the default 200K boundary used for LiteLLM
+/// `*_above_200k_tokens` data.
 pub fn long_context_split_threshold(model: &str) -> u64 {
-    builtin_long_context_rates(model_without_date_suffix(model))
-        .map(|rates| rates.threshold)
-        .unwrap_or(DEFAULT_LONG_CONTEXT_THRESHOLD_TOKENS)
+    if model.starts_with("gpt-") {
+        OPENAI_LONG_CONTEXT_THRESHOLD_TOKENS
+    } else {
+        DEFAULT_LONG_CONTEXT_THRESHOLD_TOKENS
+    }
 }
 
 /// Strips a trailing release-date suffix (`-YYYY-MM-DD` or `-YYYYMMDD`) so
@@ -2096,19 +2145,48 @@ mod tests {
         assert_eq!(sol.cache_create_above_200k, Some(12.5e-6));
         assert_eq!(sol.cache_read_above_200k, Some(1e-6));
         assert_eq!(sol.long_context_threshold, Some(272_000));
-        assert_eq!(pricing.context_limit("gpt-5.6-sol"), Some(1_050_000));
+        assert_eq!(pricing.context_limit("gpt-5.6-sol"), Some(922_000));
 
         let terra = pricing.find("gpt-5.6-terra").unwrap();
-        assert_eq!(terra.input, 2.5e-6);
-        assert_eq!(terra.cache_create, 3.125e-6);
-        assert_eq!(terra.input_above_200k, Some(5e-6));
-        assert_eq!(terra.output_above_200k, Some(22.5e-6));
+        assert_eq!(terra.input, 2e-6);
+        assert_eq!(terra.cache_create, 2.5e-6);
+        assert_eq!(terra.input_above_200k, Some(4e-6));
+        assert_eq!(terra.output_above_200k, Some(18e-6));
 
         let luna = pricing.find("gpt-5.6-luna").unwrap();
-        assert_eq!(luna.input, 1e-6);
-        assert_eq!(luna.output, 6e-6);
-        assert_eq!(luna.input_above_200k, Some(2e-6));
-        assert_eq!(luna.output_above_200k, Some(9e-6));
+        assert_eq!(luna.input, 0.2e-6);
+        assert_eq!(luna.output, 1.2e-6);
+        assert_eq!(luna.input_above_200k, Some(0.4e-6));
+        assert_eq!(luna.output_above_200k, Some(1.8e-6));
+    }
+
+    #[test]
+    fn a_catalog_tier_is_read_the_same_embedded_and_refreshed() {
+        let embedded = PricingMap::load_embedded();
+        let mut refreshed = PricingMap::default();
+        refreshed.load_json(
+            r#"{
+                "claude-haiku-5-5": {
+                    "input_cost_per_token": 1e-7,
+                    "output_cost_per_token": 5e-7,
+                    "input_cost_per_token_above_100k_tokens": 5e-7,
+                    "output_cost_per_token_above_100k_tokens": 2.5e-6,
+                    "cache_creation_input_token_cost_above_100k_tokens": 6.25e-7,
+                    "cache_read_input_token_cost_above_100k_tokens": 5e-8
+                }
+            }"#,
+        );
+        for pricing in [&embedded, &refreshed] {
+            let haiku = pricing.find("claude-haiku-5-5").unwrap();
+            assert_eq!(haiku.long_context_threshold, Some(100_000));
+            assert_eq!(haiku.input_above_200k, Some(0.5e-6));
+            assert_eq!(haiku.output_above_200k, Some(2.5e-6));
+            assert_eq!(haiku.cache_create_above_200k, Some(0.625e-6));
+            assert_eq!(haiku.cache_read_above_200k, Some(0.05e-6));
+        }
+        let gpt = embedded.find("gpt-6.1-sol").unwrap();
+        assert_eq!(gpt.long_context_threshold, Some(272_000));
+        assert_eq!(gpt.input_above_200k, Some(4e-6));
     }
 
     #[test]
@@ -2205,8 +2283,7 @@ mod tests {
         assert_eq!(long_context_split_threshold("gpt-5.5-2026-04-23"), 272_000);
         // Models without a built-in tier fall back to the 200K default used for
         // LiteLLM `*_above_200k_tokens` data.
-        assert_eq!(long_context_split_threshold("gpt-5"), 200_000);
-        assert_eq!(long_context_split_threshold("gpt-5.4-mini"), 200_000);
+        assert_eq!(long_context_split_threshold("claude-sonnet-4"), 200_000);
     }
 
     #[test]

@@ -149,6 +149,21 @@ fn compact_pricing_json(json: &str) -> Option<String> {
                 fields.insert(target.to_string(), value.clone());
             }
         }
+        // Tiers that switch the whole request, unlike the marginal 200K one above.
+        for (tier, threshold) in [("100k", 100_000_u64), ("272k", 272_000)] {
+            for (source, target) in [
+                ("input_cost_per_token", "ia"),
+                ("output_cost_per_token", "oa"),
+                ("cache_creation_input_token_cost", "cca"),
+                ("cache_read_input_token_cost", "cra"),
+            ] {
+                let field = format!("{source}_above_{tier}_tokens");
+                if let Some(value) = pricing.get(&field).filter(|value| !value.is_null()) {
+                    fields.insert(target.to_string(), value.clone());
+                    fields.insert("lt".to_string(), threshold.into());
+                }
+            }
+        }
         if let Some(fast) = pricing
             .get("provider_specific_entry")
             .and_then(Value::as_object)

@@ -111,13 +111,17 @@ pub fn calculate_cost_from_pricing(usage: crate::TokenUsageRaw, pricing: Pricing
         .input_above_200k
         .map(|c| c * CACHE_CREATE_1H_INPUT_MULTIPLIER);
 
-    // OpenAI two-stage pricing: a per-model `long_context_threshold` means the
-    // request's input size selects the tier and every bucket is billed entirely
+    // Two-stage pricing: a per-model `long_context_threshold` means the
+    // request's prompt size, cache reads and writes included, selects the tier and every bucket is billed entirely
     // at that tier's rate. The whole request switches once input exceeds the
     // threshold, so this is not a marginal breakpoint. This mirrors the Codex
     // per-request tiering in `calculate_codex_model_cost`.
     if let Some(threshold) = pricing.long_context_threshold {
-        let long_context = usage.input_tokens > threshold;
+        let prompt_tokens = usage.input_tokens
+            + cache_create_5m_tokens
+            + cache_create_1h_tokens
+            + usage.cache_read_input_tokens;
+        let long_context = prompt_tokens > threshold;
         let rate = |base: f64, above: Option<f64>| {
             if long_context {
                 above.unwrap_or(base)

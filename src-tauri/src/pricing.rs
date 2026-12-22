@@ -297,6 +297,28 @@ mod tests {
         assert!(map.find("gpt-5.5").is_some());
     }
 
+    /// Haiku 5.5 bills the whole request at its higher rates once the prompt, cached tokens
+    /// included, passes 100K.
+    #[test]
+    fn a_long_mostly_cached_haiku_prompt_is_priced_at_the_long_rates() {
+        let cost = |cache_read_input_tokens| {
+            ccusage_core::calculate_cost_for_usage(
+                Some("claude-haiku-5-5"),
+                ccusage_core::TokenUsageRaw {
+                    input_tokens: 10_000,
+                    output_tokens: 1_000,
+                    cache_read_input_tokens,
+                    ..Default::default()
+                },
+                None,
+                ccusage_core::cli::CostMode::Calculate,
+                Some(&pricing_map()),
+            )
+        };
+        assert!((cost(90_000) - 0.0024).abs() < 1e-9);
+        assert!((cost(100_000) - 0.0125).abs() < 1e-9);
+    }
+
     #[test]
     fn a_file_naming_no_commit_is_left_unused() {
         let newer = embedded_committed_at() + 1;

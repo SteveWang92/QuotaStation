@@ -95,8 +95,8 @@ and the tokens that cost was for. A row whose tokens change — a session still 
 day rebuilt by a time-zone change — is priced again in full at the current catalog.
 
 A price is settled against the catalog, not against the parsers. Every row records the cost
-revision it was priced under, a number raised only when an audited ccusage update changes
-the cost of the same tokens, and a row priced under an earlier one is priced again in full
+revision it was priced under, a number raised only when a change to the vendored parsers
+changes the cost of the same tokens, and a row priced under an earlier one is priced again in full
 at the current catalog. A parser update that leaves costs alone keeps every settled price.
 
 A session row stored before it recorded its models, while its tokens are unchanged, is priced
