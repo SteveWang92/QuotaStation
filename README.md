@@ -71,9 +71,9 @@ changes Claude Code's settings on an ordinary start.
 ## Privacy
 
 - Usage history, quota readings, settings, and logs stay on the local computer.
-- QuotaStation does not include an HTTP client or call provider APIs directly. The one request
-  it can send of its own is the optional clock check, an SNTP query to `time.windows.com` that
-  carries no user data and is off unless switched on.
+- QuotaStation does not call provider APIs directly. It can send two requests of its own, both
+  off unless switched on and neither carrying user data: a clock check against
+  `time.windows.com`, and a daily download of the public pricing catalog from GitHub.
 - Provider credentials remain with the installed client or the operating system.
 - Prompts, source code, raw sessions, account details, and complete file paths are not stored
   in QuotaStation's database or diagnostic export.

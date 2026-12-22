@@ -159,11 +159,10 @@
     "litellm": {
       "flake": false,
       "locked": {
-        "lastModified": 1791160470,
-        "narHash": "sha256-SrlzXEboqpIoW2jKTqxGo9lpJ11IZ4XVncUtLlr/Uto=",
+        "lastModified": 1797909601,
         "owner": "BerriAI",
         "repo": "litellm",
-        "rev": "be4481779ee8a73579af82a3b5394f62f4e4b057",
+        "rev": "bee2dada4bbac5445c97326fde59ccd050053507",
         "type": "github"
       },
       "original": {

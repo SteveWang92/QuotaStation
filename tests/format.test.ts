@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatAxisHour,
+  formatClockHold,
   formatCompactCountdown,
   formatCountdown,
   formatCurrency,
@@ -80,6 +81,18 @@ describe("clock times", () => {
       expect(formatTimestamp(new Date(instant).toISOString())).not.toMatch(/[ap]\.?m\.?/i);
       expect(formatResetTimestamp(instant / 1_000)).not.toMatch(/[ap]\.?m\.?/i);
     }
+  });
+});
+
+describe("a held clock", () => {
+  it("says which way the clock moved, by how much, and what ends the hold", () => {
+    const since = new Date(NOW).toISOString();
+    const back = formatClockHold({ since, systemAheadMs: -21 * 86_400_000, checkEnabled: false });
+    expect(back).toContain("moved 21 days back");
+    expect(back).toContain("until the clock is put back or you accept the new time");
+    const ahead = formatClockHold({ since, systemAheadMs: 3 * 3_600_000, checkEnabled: true });
+    expect(ahead).toContain("moved 3 hours forward");
+    expect(ahead).toContain("a check against internet time");
   });
 });
 

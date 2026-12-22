@@ -95,17 +95,18 @@ and the tokens that cost was for. A row whose tokens change — a session still 
 day rebuilt by a time-zone change — is priced again in full at the current catalog.
 
 A price is settled against the catalog, not against the parsers. Every row records the cost
-revision it was priced under, a number raised only when an audited ccusage update changes
-the cost of the same tokens, and a row priced under an earlier one is priced again in full
+revision it was priced under, a number raised only when a change to the vendored parsers
+changes the cost of the same tokens, and a row priced under an earlier one is priced again in full
 at the current catalog. A parser update that leaves costs alone keeps every settled price.
 
 A session row stored before it recorded its models, while its tokens are unchanged, is priced
 in full when some of its models priced now add up to its stored total: those cost what they
 did, and the rest are the ones that catalog could not price. When none do, a model has been
-repriced since and the row keeps its total. Once the session's log is gone, the same test is
-made against this machine's day rows: a model whose tokens are the whole of its day row on a
-day the session spans takes that row's settled cost, which gives what its other models cost
-too.
+repriced since and the row keeps its total for good. When the session's log is gone before
+either, the same test is made once against this machine's day rows: a model whose tokens are
+the whole of its day row on a day the session spans takes that row's settled cost, which
+gives what its other models cost too. Each row states which of these its model costs are —
+a real split, a total still scaled across its models, or a total kept — in `split_kind`.
 
 Every session the parsers read is stored on its own as well as in the day it belongs to:
 its cost from the catalog, its tokens, its models, and the span from its first entry to its
@@ -248,10 +249,10 @@ details. See [Multi-machine usage](multi-machine.md) for the file contents and s
   and settings changes, renderer failures — but no session content, credential, or provider
   path. It is bounded by size alone: 16 MB, then one roll.
 - The pricing catalog is embedded at build time, so a clean build does not download it.
-  **Update pricing** in Settings downloads a newer one from GitHub when pressed, and at no
-  other time; the request carries no user data.
-- The only request QuotaStation sends on its own is the opt-in clock check below, which
-  carries no user data.
+  **Update pricing** in Settings downloads a newer one from GitHub when pressed, or daily
+  once **Update pricing every day** is switched on; the request carries no user data.
+- The only requests QuotaStation sends on its own are that daily update and the clock check
+  below. Both are opt-in and carry no user data.
 
 ## Clock check
 
@@ -259,14 +260,37 @@ A wrong computer clock breaks what a time zone cannot fix: countdowns run agains
 reading dated by it no longer lines up with the reset times the server publishes. Providers
 publish no server time, so the clock can be checked against internet time instead. The check
 is off unless it is switched on in **Settings → General**. When on, the core sends one SNTP
-request to `time.windows.com` at startup and every two hours — the only request QuotaStation
-sends on its own, a 48-byte packet carrying nothing but the computer's current time — and
-applies the measured offset wherever a reading is dated or compared with server time, and to
-the interface's countdowns. A failed check keeps the previous offset and is reported in
-Diagnostics; switching the check off forgets the offset. Timestamps the clients wrote into
+request to `time.windows.com` at startup, every two hours, and whenever the system clock moves
+— a 48-byte packet carrying nothing but the
+computer's current time — and applies the measured offset wherever a reading is dated or
+compared with server time, and to the interface's countdowns. A failed check keeps the
+previous offset and is reported in Diagnostics; switching the check off forgets the offset,
+except during a hold, below, which then waits for the clock or the user. Timestamps the clients wrote into
 their own logs are left as written, because the offset when they were written is unknown.
 Stored readings and restarts do not record whether an offset applied when they were dated, so
 they are never re-dated afterwards.
+
+The core's time is a reference carried forward by Windows' tick count, which counts sleep and
+hibernation and cannot be set, so changing the system clock moves nothing by itself. The
+reference is internet time after a successful check, and the system clock otherwise. Every
+thirty seconds the two clocks are compared, and a system clock more than two minutes out of
+step with the tick count has moved:
+
+- Against internet time, the checked time stands and a new check runs at once.
+- Against the system clock alone, which of the two times is right is unknown, so nothing
+  timestamped is recorded — no read, refresh record, restart, shared-file exchange or
+  retention pass — and the dashboard and quick panel say so. The hold ends when a check
+  succeeds, which is retried every thirty seconds while it lasts, the system clock comes back
+  in step, or the user accepts the new time; the reads it skipped then run. With the check
+  off, Windows stepping a wrong clock right is indistinguishable from a user's change and
+  holds too, which is why the panel says so rather than going quietly stale.
+- The status-line bridge is a separate process, and dates each reading by the system clock
+  and the tick count both. A reading whose two ages agree is moved onto the core's time by
+  that age; one whose ages differ straddles a clock move or a restart of Windows and is set
+  aside until the bridge writes the next.
+
+Each move and its settlement is stored in `clock_events` with the trusted time and how far the
+system clock sat from it, so a stretch of uncertain time can be found later.
 
 ## Changing stored or shared data
 

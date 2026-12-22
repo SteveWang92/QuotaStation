@@ -271,9 +271,13 @@ pub struct AppSettings {
     #[serde(default)]
     pub time_zone: Option<String>,
     /// Whether this computer's clock is checked against internet time. Off unless chosen,
-    /// because it is the one request QuotaStation would send of its own.
+    /// because it is a request QuotaStation would send of its own.
     #[serde(default)]
     pub clock_check: bool,
+    /// Whether the latest pricing catalog is downloaded every day. Off unless chosen, for
+    /// the same reason.
+    #[serde(default)]
+    pub auto_update_pricing: bool,
 }
 
 /// A fresh identity for this machine.
@@ -315,6 +319,7 @@ impl Default for AppSettings {
             shared_usage_folder: None,
             time_zone: None,
             clock_check: false,
+            auto_update_pricing: false,
         }
     }
 }
@@ -559,6 +564,7 @@ mod tests {
             shared_usage_folder: Some("D:\\Sync\\QuotaStation".to_string()),
             time_zone: Some("Europe/London".to_string()),
             clock_check: true,
+            auto_update_pricing: true,
         }
     }
 

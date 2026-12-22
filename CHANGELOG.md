@@ -7,6 +7,25 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+### Added
+
+- A moved system clock pauses recording, shown in the quick panel and settled from the dashboard.
+- Settings can update pricing every day, so newly released models are priced without a release.
+
+### Changed
+
+- New prices cover Claude Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2 and GPT-6.2.
+- Stored costs are recalculated once from the logs still on disk.
+
+### Fixed
+
+- Haiku 5.5 and GPT-6 requests with long prompts are priced at their long-context rates.
+- GPT-5.1, 5.2, 5.3 Codex, 5.6 Terra and 5.6 Luna costs follow the current price list.
+- An old session whose log is gone keeps its cost when one of its models was repriced.
+- Changing the system clock no longer dates stored readings and refreshes with a wrong time.
+
 ## [1.5.2] - 2026-11-29
 
 ### Fixed
@@ -312,7 +331,8 @@ anything leaving the computer.
 - Provider integrations are read-only, and the application makes no outbound network
   requests of its own.
 
-[Unreleased]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/SteveWang92/QuotaStation/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.4.2...v1.5.0

@@ -140,6 +140,7 @@ fn compact_pricing_json(json: &str) -> Option<String> {
             ("output_cost_per_token_above_200k_tokens", "oa"),
             ("cache_creation_input_token_cost_above_200k_tokens", "cca"),
             ("cache_read_input_token_cost_above_200k_tokens", "cra"),
+            ("input_cost_per_token_priority", "ip"),
             ("max_input_tokens", "ctx"),
         ] {
             let Some(value) = pricing.get(source) else {
@@ -147,6 +148,21 @@ fn compact_pricing_json(json: &str) -> Option<String> {
             };
             if !value.is_null() {
                 fields.insert(target.to_string(), value.clone());
+            }
+        }
+        // Tiers that switch the whole request, unlike the marginal 200K one above.
+        for (tier, threshold) in [("100k", 100_000_u64), ("272k", 272_000)] {
+            for (source, target) in [
+                ("input_cost_per_token", "ia"),
+                ("output_cost_per_token", "oa"),
+                ("cache_creation_input_token_cost", "cca"),
+                ("cache_read_input_token_cost", "cra"),
+            ] {
+                let field = format!("{source}_above_{tier}_tokens");
+                if let Some(value) = pricing.get(&field).filter(|value| !value.is_null()) {
+                    fields.insert(target.to_string(), value.clone());
+                    fields.insert("lt".to_string(), threshold.into());
+                }
             }
         }
         if let Some(fast) = pricing

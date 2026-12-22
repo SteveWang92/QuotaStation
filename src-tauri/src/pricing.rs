@@ -1,7 +1,7 @@
 //! The pricing catalog costs are estimated from: the LiteLLM catalog embedded at build time,
-//! or a newer one downloaded when the user asks for it in Settings.
+//! or a newer one downloaded as Settings asks.
 //!
-//! Nothing is downloaded unless asked. A download names the LiteLLM commit it came from, and
+//! Nothing is downloaded unless asked, once from Settings or daily by the opt-in setting. A download names the LiteLLM commit it came from, and
 //! is used only while that commit is newer than the one the build embeds, so updating the
 //! application never leaves it pricing from an older download. ccusage prices both providers
 //! through its own refresh path, which asks an installed fetcher for the LiteLLM catalog; the
@@ -295,6 +295,28 @@ mod tests {
         map.load_json(&serde_json::to_string(&file.catalog).expect("serialize"));
         assert!(map.find("claude-opus-5-5").is_some());
         assert!(map.find("gpt-5.5").is_some());
+    }
+
+    /// Haiku 5.5 bills the whole request at its higher rates once the prompt, cached tokens
+    /// included, passes 100K.
+    #[test]
+    fn a_long_mostly_cached_haiku_prompt_is_priced_at_the_long_rates() {
+        let cost = |cache_read_input_tokens| {
+            ccusage_core::calculate_cost_for_usage(
+                Some("claude-haiku-5-5"),
+                ccusage_core::TokenUsageRaw {
+                    input_tokens: 10_000,
+                    output_tokens: 1_000,
+                    cache_read_input_tokens,
+                    ..Default::default()
+                },
+                None,
+                ccusage_core::cli::CostMode::Calculate,
+                Some(&pricing_map()),
+            )
+        };
+        assert!((cost(90_000) - 0.0024).abs() < 1e-9);
+        assert!((cost(100_000) - 0.0125).abs() < 1e-9);
     }
 
     #[test]

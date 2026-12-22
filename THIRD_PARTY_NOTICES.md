@@ -17,7 +17,12 @@ QuotaStation includes source code and data from the projects below.
   results by local hour, and returns the same deduplicated entries with their session id,
   timestamp, and whether each carried its own cost, allowing one parse to produce hourly and
   daily history and per-session totals. `flake.lock` pins the LiteLLM revision a later
-  ccusage revision pins, so the pricing catalog can move without moving the parsers
+  ccusage revision pins, so the pricing catalog can move without moving the parsers. The
+  core reads LiteLLM's 100K and 272K tiers and selects them by the whole prompt, cached
+  tokens included, prices GPT and Claude models from the catalog before its built-in
+  table, and takes its fast-mode multipliers from upstream revision
+  `1d5e8a8c5b27160a1cbe1e4e4e16aa8524424411`, or from the catalog's priority price for a
+  model that has none there
 
 The vendored subset omits upstream tests and `insta` snapshot fixtures because they are not
 part of QuotaStation's dependency build. They remain available from the pinned upstream
@@ -35,7 +40,7 @@ QuotaStation does not include ccusage telemetry, credential handling, or upload 
 ## LiteLLM model prices
 
 - Repository: <https://github.com/BerriAI/litellm>
-- Revision: `be4481779ee8a73579af82a3b5394f62f4e4b057`, the revision pinned by
+- Revision: `bee2dada4bbac5445c97326fde59ccd050053507`, the revision pinned by
   `vendor/ccusage/flake.lock`
 - Included component: `model_prices_and_context_window.json`
 - License: MIT

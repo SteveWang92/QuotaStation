@@ -67,4 +67,5 @@ export const EMPTY_WORKSPACE: WorkspaceSnapshot = {
     label: "Starting",
   },
   clockOffsetMs: 0,
+  clockHold: null,
 };

@@ -1,4 +1,4 @@
-import type { LimitResetEvent, ResetDetection } from "./types";
+import type { ClockHold, LimitResetEvent, ResetDetection } from "./types";
 import { currentZone, dateOf, now, today } from "./zone";
 
 /**
@@ -72,6 +72,25 @@ export function formatClockOffset(offsetMs: number): string | null {
   if (Math.abs(offsetMs) <= 120_000) return null;
   // The offset is what has to be added to this clock, so a negative one means it is ahead.
   return `This computer's clock is ${minutes} min ${offsetMs < 0 ? "fast" : "slow"}`;
+}
+
+/** A distance in time in the largest unit that still reads as a whole number. */
+function formatDistance(ms: number): string {
+  const minutes = Math.round(Math.abs(ms) / 60_000);
+  if (minutes < 120) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} hours`;
+  return `${Math.round(hours / 24)} days`;
+}
+
+/** Why nothing is being recorded while the clock is held, and what ends it. */
+export function formatClockHold(hold: ClockHold): string {
+  const direction = hold.systemAheadMs < 0 ? "back" : "forward";
+  const since = formatResetTimestamp(Date.parse(hold.since) / 1_000);
+  const settles = hold.checkEnabled
+    ? "a check against internet time settles the right time, the clock is put back,"
+    : "the clock is put back";
+  return `This computer's clock was moved ${formatDistance(hold.systemAheadMs)} ${direction} at ${since}. Nothing is recorded until ${settles} or you accept the new time`;
 }
 
 /**

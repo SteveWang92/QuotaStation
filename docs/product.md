@@ -110,9 +110,11 @@ A model released after a build has no price in its embedded catalog, and waiting
 release to estimate its cost leaves weeks of sessions at zero. **Settings → Application →
 Update pricing** downloads the latest LiteLLM catalog on request: one GitHub API call names
 the latest commit of `model_prices_and_context_window.json`, and the file is fetched at that
-commit so the revision recorded beside each cost is traceable. Nothing is downloaded on a
-schedule or at startup — a background check would be a standing outbound request, which the
-guardrails rule out. The download is filtered to the model prefixes ccusage embeds, kept in
+commit so the revision recorded beside each cost is traceable. An opt-in
+`auto_update_pricing` setting, off by default because it is a standing outbound request, makes
+the same update at startup and every 24 hours, retrying hourly after a failure. Refreshing the
+repository's snapshot from CI is no substitute: it reaches a computer only with a release. The
+download is filtered to the model prefixes ccusage embeds, kept in
 the application data directory with its own format version, and used only while its commit is
 newer than the embedded one, so updating the application never prices from an older download.
 ccusage reads it through its own catalog-refresh hook (`set_json_fetcher`), which answers from
@@ -122,14 +124,20 @@ that file and never from the network. HTTP goes through `ureq` with the Windows 
 
 A wrong system clock is out of reach of the zone setting, and providers publish no server
 time. An opt-in `clock_check` setting, off by default, sends one SNTP request to
-`time.windows.com` at startup and every two hours, carrying no user data — the only request
-QuotaStation sends on a schedule. It uses `std::net::UdpSocket` (a 48-byte packet,
-no new dependency) rather than parsing `w32tm`, whose output is localized, with a five-second
-read timeout because UDP gives no other failure signal. `clock.rs` owns the offset and a
-corrected `now()`, used by the Codex live read, the status-line windows, `Storage::save_live`
-dating and restart detection, and the renderer's countdowns. A failed query keeps the previous
-offset; turning the check off resets it to zero. Diagnostics shows the offset and last check,
-and the dashboard warns above two minutes. Client log timestamps are not shifted.
+`time.windows.com` at startup, every two hours and when the system clock moves, carrying no
+user data. It uses `std::net::UdpSocket` (a
+48-byte packet, no new dependency) rather than parsing `w32tm`, whose output is localized,
+with a five-second read timeout because UDP gives no other failure signal. `clock.rs` owns the
+trusted `now()` — a reference carried forward by Windows' tick count — which dates every
+stored row, sync record, retention cutoff and status-line reading, and drives the renderer's
+countdowns. A failed query keeps the previous offset; turning the check off resets it to zero.
+Diagnostics shows the offset and last check, and the dashboard warns above two minutes. Client
+log timestamps are not shifted.
+
+A system clock that moves while it is the only reference holds every timestamped write
+rather than guessing which time is right, because a wrong row cannot be found afterwards
+while a skipped read is simply made later. `docs/architecture.md` (Clock check) owns what
+ends a hold.
 
 ## 3. Shared product model
 
@@ -381,8 +389,8 @@ ccusage subset is copied into the project.
 - Windows-first, local-first, read-only provider access.
 - Tauri 2, Rust core, React/TypeScript renderer, and Rust-owned SQLite.
 - No cloud sync, telemetry, prompt upload, raw-session retention, or account mutation. The
-  opt-in SNTP clock check is the only request QuotaStation sends on its own; the pricing
-  update sends requests only when pressed.
+  opt-in SNTP clock check and the opt-in daily pricing update are the only requests
+  QuotaStation sends on its own, and both are off by default.
 - Cost is an API-equivalent estimate, never a bill.
 - Provider capability absence and stale data remain explicit.
 - Packaging and release are explicit user actions.

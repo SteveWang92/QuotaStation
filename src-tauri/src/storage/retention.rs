@@ -16,7 +16,7 @@ use super::Storage;
 
 impl Storage {
     pub async fn run_retention_if_due(&self) -> Result<()> {
-        let now = jiff::Timestamp::now();
+        let now = crate::clock::now();
         let last_completed: Option<String> = sqlx::query_scalar(
             "SELECT last_completed_at FROM retention_state WHERE job_name = 'normalized_data'",
         )

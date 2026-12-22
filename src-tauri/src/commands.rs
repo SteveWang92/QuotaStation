@@ -225,29 +225,32 @@ pub(crate) async fn refresh_now(
     Ok(refresh::refresh_all(&app, state.inner()).await)
 }
 
+/// The user's word that the system clock's new time is right, which ends a hold.
+#[tauri::command]
+pub(crate) async fn accept_clock_time(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let before = crate::clock::held();
+    if crate::clock::confirm() {
+        refresh::after_clock_change(&app, state.inner(), before).await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) fn get_pricing_catalog() -> crate::pricing::PricingCatalog {
     crate::pricing::catalog()
 }
 
-/// Downloads the latest pricing catalog. When it is newer than the one in use, history is
-/// parsed again at once, which prices what the previous catalog could not and leaves every
-/// settled cost as it was.
+/// Downloads the latest pricing catalog because the user asked for it.
 #[tauri::command]
 pub(crate) async fn update_pricing(
     app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<crate::pricing::PricingCatalog, String> {
     log::write("pricing update requested by hand");
-    let updated = crate::pricing::update().await.map_err(|error| {
-        log::write(format!("the pricing catalog could not be updated: {error:#}"));
-        format!("{error:#}")
-    })?;
-    if updated {
-        refresh::refresh_history(&app, state.inner()).await;
-    } else {
-        log::write("the pricing catalog in use is already the latest");
-    }
+    refresh::update_pricing(&app, state.inner()).await.map_err(|error| format!("{error:#}"))?;
     Ok(crate::pricing::catalog())
 }
 
@@ -378,6 +381,9 @@ fn settings_changes(previous: &AppSettings, next: &AppSettings) -> Vec<String> {
     if previous.clock_check != next.clock_check {
         changes.push(format!("clock check {}", on_off(next.clock_check)));
     }
+    if previous.auto_update_pricing != next.auto_update_pricing {
+        changes.push(format!("daily pricing update {}", on_off(next.auto_update_pricing)));
+    }
     if previous.shared_usage_folder != next.shared_usage_folder {
         changes.push(format!(
             "shared usage folder {}",
@@ -401,6 +407,7 @@ pub(crate) async fn set_app_settings(
 ) -> Result<SettingsView, String> {
     let previous = state.settings();
     let zone_changed = previous.time_zone != settings.time_zone;
+    let pricing_switched_on = !previous.auto_update_pricing && settings.auto_update_pricing;
     let clock_check_changed = previous.clock_check != settings.clock_check;
     if zone_changed {
         // Refused before anything is saved, so an unknown name never reaches the file.
@@ -466,6 +473,13 @@ pub(crate) async fn set_app_settings(
             });
         }
     }
+    if pricing_switched_on && !crate::demo::requested() {
+        let pricing_app = app.clone();
+        let pricing_state = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = refresh::update_pricing(&pricing_app, &pricing_state).await;
+        });
+    }
     if clock_check_changed {
         // Switched on, the offset is measured now rather than at the next two-hourly check;
         // switched off, it is forgotten at once. Either way the countdowns move, so the
@@ -474,7 +488,9 @@ pub(crate) async fn set_app_settings(
         let check_state = state.inner().clone();
         let enabled = updated.clock_check;
         tauri::async_runtime::spawn(async move {
+            let before = crate::clock::held();
             crate::clock::refresh_offset(enabled).await;
+            refresh::after_clock_change(&check_app, &check_state, before).await;
             refresh::republish(&check_app, &check_state).await;
         });
     }

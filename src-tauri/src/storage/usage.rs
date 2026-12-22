@@ -29,10 +29,26 @@ fn kept_cost(kept: &BTreeMap<String, (u64, f64)>, row: &ModelUsageRow) -> f64 {
     }
 }
 
-/// The only catalog that priced sessions while they stored a total without what each of
-/// their models cost. A row still stamped with it holds no real per-model split: any split
-/// it carries was its total scaled across its models.
-const UNSPLIT_CATALOG_REVISION: &str = "ba917681461b1ad04d30f91da26e75b3521996f3";
+/// What a stored session's model costs hold; migration 0023 owns the meaning of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SplitKind {
+    /// What each model cost when the session was priced.
+    Split,
+    /// A total stored without its split, spread across the models; a day row may split it.
+    Scaled,
+    /// Such a total once it is known it cannot be split again.
+    Kept,
+}
+
+impl SplitKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Split => "split",
+            Self::Scaled => "scaled",
+            Self::Kept => "kept",
+        }
+    }
+}
 
 /// How far apart two costs of the same tokens may sit and still be the same price: wider
 /// than rounding and summation order, far narrower than any repricing.
@@ -45,7 +61,7 @@ const MAX_MATCHED_MODELS: usize = 16;
 struct StoredSession {
     total_tokens: u64,
     computed_cost_usd: f64,
-    /// `None` on a row written before sessions recorded what each of their models cost.
+    /// What each model cost, `None` unless the row states it holds a real split.
     model_costs: Option<Vec<SessionModelCost>>,
     pricing_catalog_revision: String,
     cost_revision: i64,
@@ -79,22 +95,19 @@ fn priced_by_some_of(total: f64, models: &[SessionModelCost]) -> bool {
 ///
 /// The flag says the stored total was kept whole, which is when it keeps the revision of
 /// the catalog that priced it too. That total is returned as stored rather than summed
-/// again, so an unchanged session reads back the same figure on every refresh.
+/// again, so an unchanged session reads back the same figure on every refresh. The kind
+/// says what the returned model costs are.
 fn settle_session(
     session: &SessionCost,
     stored: Option<&StoredSession>,
-) -> (f64, Vec<SessionModelCost>, bool) {
+) -> (f64, Vec<SessionModelCost>, bool, SplitKind) {
     let mut cost = session.computed_cost_usd;
     let mut models = session.model_costs.clone();
     let Some(stored) = stored.filter(|stored| stored.cost_revision >= COST_REVISION) else {
-        return (cost, models, false);
+        return (cost, models, false, SplitKind::Split);
     };
     let unchanged = stored.total_tokens == session.usage.total;
-    let split = stored
-        .model_costs
-        .as_ref()
-        .filter(|_| stored.pricing_catalog_revision != UNSPLIT_CATALOG_REVISION);
-    match split {
+    match &stored.model_costs {
         Some(stored_models) => {
             let mut every_model_settled = true;
             for model in &mut models {
@@ -110,7 +123,7 @@ fn settle_session(
                 }
             }
             if every_model_settled && unchanged {
-                return (stored.computed_cost_usd, models, true);
+                return (stored.computed_cost_usd, models, true, SplitKind::Split);
             }
         }
         None if unchanged
@@ -123,11 +136,11 @@ fn settle_session(
                     model.cost_usd *= scale;
                 }
             }
-            return (stored.computed_cost_usd, models, true);
+            return (stored.computed_cost_usd, models, true, SplitKind::Kept);
         }
         None => {}
     }
-    (cost, models, false)
+    (cost, models, false, SplitKind::Split)
 }
 
 /// One stored session comparison, as the surfaces read it back.
@@ -389,7 +402,8 @@ impl Storage {
         let provider_id = self.provider_id(provider).await?;
         let mut tx = self.pool.begin().await?;
         let rows: Vec<(String, i64, f64, Option<String>, String, i64)> = sqlx::query_as(
-            "SELECT session_id, total_tokens, computed_cost_usd, model_costs, \
+            "SELECT session_id, total_tokens, computed_cost_usd, \
+             CASE split_kind WHEN 'split' THEN model_costs END, \
              pricing_catalog_revision, cost_revision FROM session_costs \
              WHERE provider_instance_id = ?",
         )
@@ -418,7 +432,8 @@ impl Storage {
         let current_revision = crate::pricing::revision();
         for session in sessions {
             let previous = stored.get(&session.session_id);
-            let (computed_cost_usd, model_costs, kept) = settle_session(session, previous);
+            let (computed_cost_usd, model_costs, kept, split_kind) =
+                settle_session(session, previous);
             let revision = match previous {
                 Some(previous) if kept => previous.pricing_catalog_revision.as_str(),
                 _ => current_revision.as_str(),
@@ -429,8 +444,9 @@ impl Storage {
                   computed_cost_usd, independent, reported_cost_usd, reported_complete, \
                   api_duration_ms, lines_added, lines_removed, input_tokens, cache_read_tokens, \
                   output_tokens, reasoning_tokens, total_tokens, models, model_costs, \
-                  parser_revision, pricing_catalog_revision, cost_revision, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                  split_kind, parser_revision, pricing_catalog_revision, cost_revision, \
+                  updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT(provider_instance_id, session_id) DO UPDATE SET \
                  session_started_at=excluded.session_started_at, \
                  duration_ms=excluded.duration_ms, \
@@ -448,6 +464,7 @@ impl Storage {
                  total_tokens=excluded.total_tokens, \
                  models=excluded.models, \
                  model_costs=excluded.model_costs, \
+                 split_kind=excluded.split_kind, \
                  parser_revision=excluded.parser_revision, \
                  pricing_catalog_revision=excluded.pricing_catalog_revision, \
                  cost_revision=excluded.cost_revision, \
@@ -471,6 +488,7 @@ impl Storage {
             .bind(session.usage.total as i64)
             .bind(session.models.join(MODEL_SEPARATOR))
             .bind(serde_json::to_string(&model_costs)?)
+            .bind(split_kind.as_str())
             .bind(CCUSAGE_REVISION)
             .bind(revision)
             .bind(COST_REVISION)
@@ -478,97 +496,116 @@ impl Storage {
             .execute(&mut *tx)
             .await?;
         }
-        Self::price_unsplit_sessions_from_days(&mut tx, provider_id, sessions, observed_at).await?;
+        Self::price_unsplit_sessions_from_days(&mut tx, provider_id, observed_at).await?;
         tx.commit().await?;
         Ok(())
     }
 
     /// Fills in, from this machine's day rows, the model a session stored without its split
     /// could not price, when the session's log is gone and no parse can price it again.
+    /// Every scaled row a parse still read was written as split or kept just before this, so
+    /// the scaled rows left are the ones whose logs are gone.
     ///
     /// Such a row's split is its total scaled across what its models cost when it was
     /// converted, so the split gives those costs up to one factor. A model whose tokens are
     /// the whole of its day row on a day the session spans has that row's settled cost as
     /// its own, which fixes the factor. When some of the recovered costs add up to the
     /// stored total, the rest are what the old catalog missed, and the session is stored at
-    /// all of them. A row already repaired recovers the same costs and is left as it is.
+    /// all of them as split. Otherwise the row is kept: its day rows outlive their logs
+    /// unchanged, so no later attempt finds more.
     async fn price_unsplit_sessions_from_days(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         provider_id: i64,
-        parsed: &[SessionCost],
         observed_at: &str,
     ) -> Result<()> {
         let rows: Vec<(String, String, i64, f64, String)> = sqlx::query_as(
             "SELECT session_id, session_started_at, duration_ms, computed_cost_usd, model_costs \
-             FROM session_costs WHERE provider_instance_id = ? AND pricing_catalog_revision = ? \
-             AND model_costs IS NOT NULL",
+             FROM session_costs WHERE provider_instance_id = ? AND split_kind = ?",
         )
         .bind(provider_id)
-        .bind(UNSPLIT_CATALOG_REVISION)
+        .bind(SplitKind::Scaled.as_str())
         .fetch_all(&mut **tx)
         .await?;
         for (session_id, started_at, duration_ms, total, model_costs) in rows {
-            if parsed.iter().any(|session| session.session_id == session_id) {
-                continue;
-            }
             let split: Vec<SessionModelCost> = serde_json::from_str(&model_costs)
                 .context("a stored session's model costs could not be read")?;
-            // A single model's total either priced it or is zero; neither misses anything.
-            if split.len() < 2 || total <= 0.0 {
-                continue;
-            }
-            let started = jiff::Timestamp::from_str(&started_at)?.as_second();
-            let (Some(first_day), Some(last_day)) = (
-                crate::clock::day_key(started),
-                crate::clock::day_key(started + duration_ms.max(0) / 1_000),
-            ) else {
-                continue;
-            };
-            for model in &split {
-                let day_cost: Option<f64> = sqlx::query_scalar(
-                    "SELECT estimated_cost_usd FROM daily_usage WHERE provider_instance_id = ? \
-                     AND device = ? AND model = ? AND total_tokens = ? \
-                     AND usage_date BETWEEN ? AND ?",
-                )
-                .bind(provider_id)
-                .bind(LOCAL_DEVICE)
-                .bind(&model.model)
-                .bind(model.tokens as i64)
-                .bind(&first_day)
-                .bind(&last_day)
-                .fetch_optional(&mut **tx)
-                .await?
-                .flatten();
-                let Some(day_cost) = day_cost.filter(|cost| *cost > 0.0 && model.cost_usd > 0.0)
-                else {
-                    continue;
-                };
-                let factor = model.cost_usd / day_cost;
-                let recovered: Vec<SessionModelCost> = split
-                    .iter()
-                    .map(|each| SessionModelCost {
-                        cost_usd: each.cost_usd / factor,
-                        ..each.clone()
-                    })
-                    .collect();
-                let full: f64 = recovered.iter().map(|each| each.cost_usd).sum();
-                if priced_by_some_of(total, &recovered) && (full - total).abs() > SAME_PRICE_USD {
-                    sqlx::query(
-                        "UPDATE session_costs SET computed_cost_usd = ?, model_costs = ?, \
-                         updated_at = ? WHERE provider_instance_id = ? AND session_id = ?",
-                    )
-                    .bind(full)
-                    .bind(serde_json::to_string(&recovered)?)
-                    .bind(observed_at)
-                    .bind(provider_id)
-                    .bind(&session_id)
-                    .execute(&mut **tx)
+            let recovered =
+                Self::split_from_days(tx, provider_id, &started_at, duration_ms, total, &split)
                     .await?;
-                }
-                break;
-            }
+            let (cost, model_costs, kind) = match recovered {
+                Some(recovered) => (
+                    recovered.iter().map(|each| each.cost_usd).sum(),
+                    serde_json::to_string(&recovered)?,
+                    SplitKind::Split,
+                ),
+                None => (total, model_costs, SplitKind::Kept),
+            };
+            sqlx::query(
+                "UPDATE session_costs SET computed_cost_usd = ?, model_costs = ?, \
+                 split_kind = ?, updated_at = ? WHERE provider_instance_id = ? AND session_id = ?",
+            )
+            .bind(cost)
+            .bind(model_costs)
+            .bind(kind.as_str())
+            .bind(observed_at)
+            .bind(provider_id)
+            .bind(&session_id)
+            .execute(&mut **tx)
+            .await?;
         }
         Ok(())
+    }
+
+    /// What each of a scaled session's models cost, recovered from a day row, or `None`
+    /// when no day row fixes it or the recovered costs show nothing the old catalog missed.
+    async fn split_from_days(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        provider_id: i64,
+        started_at: &str,
+        duration_ms: i64,
+        total: f64,
+        split: &[SessionModelCost],
+    ) -> Result<Option<Vec<SessionModelCost>>> {
+        // A single model's total either priced it or is zero; neither misses anything.
+        if split.len() < 2 || total <= 0.0 {
+            return Ok(None);
+        }
+        let started = jiff::Timestamp::from_str(started_at)?.as_second();
+        let (Some(first_day), Some(last_day)) = (
+            crate::clock::day_key(started),
+            crate::clock::day_key(started + duration_ms.max(0) / 1_000),
+        ) else {
+            return Ok(None);
+        };
+        for model in split {
+            let day_cost: Option<f64> = sqlx::query_scalar(
+                "SELECT estimated_cost_usd FROM daily_usage WHERE provider_instance_id = ? \
+                     AND device = ? AND model = ? AND total_tokens = ? \
+                     AND usage_date BETWEEN ? AND ?",
+            )
+            .bind(provider_id)
+            .bind(LOCAL_DEVICE)
+            .bind(&model.model)
+            .bind(model.tokens as i64)
+            .bind(&first_day)
+            .bind(&last_day)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+            let Some(day_cost) = day_cost.filter(|cost| *cost > 0.0 && model.cost_usd > 0.0) else {
+                continue;
+            };
+            let factor = model.cost_usd / day_cost;
+            let recovered: Vec<SessionModelCost> = split
+                .iter()
+                .map(|each| SessionModelCost { cost_usd: each.cost_usd / factor, ..each.clone() })
+                .collect();
+            let full: f64 = recovered.iter().map(|each| each.cost_usd).sum();
+            let missed =
+                priced_by_some_of(total, &recovered) && (full - total).abs() > SAME_PRICE_USD;
+            return Ok(missed.then_some(recovered));
+        }
+        Ok(None)
     }
 
     /// Every session that started inside a range, newest first, with the costs of the

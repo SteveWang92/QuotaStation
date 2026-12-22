@@ -295,6 +295,13 @@ export function QuickPanel({ initialWorkspace }: { initialWorkspace: WorkspaceSn
           <ProviderSetup compact />
         )}
       </div>
+      {/* The panel is where a held clock is most likely to be seen; the dashboard explains it
+          and is where the new time is accepted. */}
+      {workspace.clockHold ? (
+        <p className="quick-freshness failed">
+          The clock moved, so nothing is being recorded. Open the dashboard to settle it.
+        </p>
+      ) : null}
       {failure ? <p className="quick-freshness failed">{failure}</p> : null}
       <button
         type="button"

@@ -1,22 +1,41 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
+import { saveAppSettings, useAppSettings } from "../appSettings";
 import { errorMessage } from "../errors";
 import { formatRevision, formatTimestamp } from "../format";
 import type { PricingCatalog } from "../types";
 
 /**
- * The catalog API-equivalent costs are estimated from, and the one action that replaces it
- * with the latest LiteLLM catalog. Nothing is downloaded until the button is pressed; a newer
- * catalog then prices what the previous one could not, and leaves settled costs alone.
+ * The catalog API-equivalent costs are estimated from, and what replaces it with the latest
+ * LiteLLM catalog: the button, or the daily update once it is switched on. A newer catalog
+ * prices what the previous one could not, and leaves settled costs alone.
  */
 export function PricingCatalogSettings() {
+  const { settings } = useAppSettings();
   const [catalog, setCatalog] = useState<PricingCatalog | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void invoke<PricingCatalog>("get_pricing_catalog").then(setCatalog);
+    const load = () => void invoke<PricingCatalog>("get_pricing_catalog").then(setCatalog);
+    load();
+    // A daily update that found a newer catalog ends in this event.
+    const unlisten = listen("history-updated", load);
+    return () => void unlisten.then((stop) => stop());
+  }, []);
+
+  const changeAutoUpdate = useCallback(async (autoUpdatePricing: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await saveAppSettings({ autoUpdatePricing });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
   }, []);
 
   const update = useCallback(async () => {
@@ -55,6 +74,17 @@ export function PricingCatalogSettings() {
               : ", built in"}
           </p>
         ) : null}
+        <div className="consent-options">
+          <label>
+            <input
+              type="checkbox"
+              checked={settings?.autoUpdatePricing ?? false}
+              disabled={busy || settings === null}
+              onChange={(event) => void changeAutoUpdate(event.target.checked)}
+            />
+            Update pricing every day
+          </label>
+        </div>
         {error ? <p className="provider-consent-error">{error}</p> : null}
         {outcome ? <p>{outcome}</p> : null}
       </div>

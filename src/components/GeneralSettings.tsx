@@ -121,7 +121,7 @@ export function GeneralSettings() {
   }, []);
 
   /**
-   * The one request QuotaStation would send of its own — an SNTP query to
+   * A request QuotaStation would send of its own — an SNTP query to
    * time.windows.com carrying no user data — so it is off until chosen.
    */
   const changeClockCheck = useCallback(async (clockCheck: boolean) => {
@@ -257,7 +257,7 @@ export function GeneralSettings() {
           <p>
             Where QuotaStation shows up on this machine. Nothing here reads a provider, and only the
             clock check, when switched on, sends a request off this machine; the pricing update
-            below sends one only when pressed.
+            below sends one when pressed, or every day once switched on.
           </p>
           {settingsError ? (
             <p className="provider-consent-error">Settings: {settingsError}</p>

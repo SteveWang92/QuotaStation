@@ -25,7 +25,7 @@ pub fn hour_key(millis: i64, timezone: &TimeZone) -> Option<String> {
 /// The cutoff is a whole day rather than an exact instant so that a bucket is either
 /// parsed in full or not at all, whatever time of day the parse runs at.
 pub fn cutoff_date(timezone: &TimeZone) -> String {
-    Timestamp::now()
+    crate::clock::now()
         .to_zoned(timezone.clone())
         .date()
         .saturating_sub(jiff::Span::new().days(HOURLY_HISTORY_DAYS))
