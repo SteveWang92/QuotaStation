@@ -755,6 +755,18 @@ pub fn run() {
                         refresh::refresh_history(&app_handle, &history_state).await;
                     }
                 });
+                // A day apart is soon enough for a model released since; an attempt that failed,
+                // as one at sign-in can before the network is up, is made again in an hour.
+                let pricing_app = app.handle().clone();
+                let pricing_state = app.state::<Arc<AppState>>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        let updated = pricing_state.settings().auto_update_pricing
+                            && refresh::update_pricing(&pricing_app, &pricing_state).await.is_ok();
+                        let hours = if updated { 24 } else { 1 };
+                        tokio::time::sleep(Duration::from_secs(hours * 60 * 60)).await;
+                    }
+                });
                 // The two clocks are compared every half minute, and the check runs at
                 // startup, every two hours, and at once when the system clock moves; with the
                 // check off it sends nothing. A clock drifts by seconds a day, so two hours

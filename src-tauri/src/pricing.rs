@@ -1,7 +1,7 @@
 //! The pricing catalog costs are estimated from: the LiteLLM catalog embedded at build time,
-//! or a newer one downloaded when the user asks for it in Settings.
+//! or a newer one downloaded as Settings asks.
 //!
-//! Nothing is downloaded unless asked. A download names the LiteLLM commit it came from, and
+//! Nothing is downloaded unless asked, once from Settings or daily by the opt-in setting. A download names the LiteLLM commit it came from, and
 //! is used only while that commit is newer than the one the build embeds, so updating the
 //! application never leaves it pricing from an older download. ccusage prices both providers
 //! through its own refresh path, which asks an installed fetcher for the LiteLLM catalog; the

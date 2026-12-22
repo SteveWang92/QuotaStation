@@ -28,6 +28,7 @@ const STORED: AppSettings = {
   resolvedTimeZone: "UTC",
   systemTimeZone: "UTC",
   clockCheck: false,
+  autoUpdatePricing: false,
 };
 
 /** The settings module keeps one record for the whole window, so each test needs a fresh one. */

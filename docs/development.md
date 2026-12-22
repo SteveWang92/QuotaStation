@@ -346,7 +346,8 @@ price list.
 - Between releases, **Settings → Application → Update pricing** downloads the latest
   catalog to `%APPDATA%\me.stevewang.quotastation\pricing-catalog.json`; it is used while
   its LiteLLM commit is newer than the embedded one. Deleting the file returns to the
-  embedded catalog on the next start.
+  embedded catalog on the next start. `autoUpdatePricing` in `settings.json`, off by default,
+  does the same at startup and every 24 hours.
 - A new model can be priced without moving the parsers: set `rev` and `lastModified` of the
   `litellm` node to the LiteLLM commit the latest upstream ccusage `flake.lock` pins and that
   commit's date in Unix seconds, and refresh the snapshot from that revision. The

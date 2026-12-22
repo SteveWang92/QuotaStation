@@ -12,6 +12,7 @@ on `main`, with the matching section below as its notes.
 ### Added
 
 - A moved system clock pauses recording, shown in the quick panel and settled from the dashboard.
+- Settings can update pricing every day, so newly released models are priced without a release.
 
 ### Changed
 

@@ -50,6 +50,21 @@ pub async fn refresh_history(app: &AppHandle, state: &Arc<AppState>) {
     let _ = app.emit("history-updated", ());
 }
 
+/// Downloads the latest pricing catalog. When it is newer than the one in use, history is
+/// parsed again at once, which prices what the previous catalog could not and leaves every
+/// settled cost as it was.
+pub async fn update_pricing(app: &AppHandle, state: &Arc<AppState>) -> Result<()> {
+    let updated = crate::pricing::update().await.inspect_err(|error| {
+        crate::log::write(format!("the pricing catalog could not be updated: {error:#}"));
+    })?;
+    if updated {
+        refresh_history(app, state).await;
+    } else {
+        crate::log::write("the pricing catalog in use is already the latest");
+    }
+    Ok(())
+}
+
 /// Whether reads may record anything. A demo instance reads nothing, and while the clock is
 /// held every row a read would write would carry a time nobody can vouch for.
 fn reads_recorded() -> bool {

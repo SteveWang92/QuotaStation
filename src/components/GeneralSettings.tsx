@@ -121,7 +121,7 @@ export function GeneralSettings() {
   }, []);
 
   /**
-   * The one request QuotaStation would send of its own — an SNTP query to
+   * A request QuotaStation would send of its own — an SNTP query to
    * time.windows.com carrying no user data — so it is off until chosen.
    */
   const changeClockCheck = useCallback(async (clockCheck: boolean) => {

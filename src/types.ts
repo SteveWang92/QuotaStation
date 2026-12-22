@@ -462,4 +462,6 @@ export interface AppSettings {
   systemTimeZone: string;
   /** Whether this computer's clock is checked against internet time every two hours. */
   clockCheck: boolean;
+  /** Whether the latest pricing catalog is downloaded every day. */
+  autoUpdatePricing: boolean;
 }
