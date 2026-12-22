@@ -49,12 +49,12 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
-    "@tauri-apps/cli": "2.12.2",
-    "@types/node": "24.19.2",
-    "@types/react": "19.3.0",
+    "@biomejs/biome": "2.6.9",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.2",
+    "@vitejs/plugin-react": "6.3.0",
     "@vitest/coverage-v8": "5.0.3",
     "typescript": "6.0.3",
     "vite": "8.4.4",
