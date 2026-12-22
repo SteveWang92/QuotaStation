@@ -54,6 +54,10 @@ pub async fn refresh_history(app: &AppHandle, state: &Arc<AppState>) {
 /// parsed again at once, which prices what the previous catalog could not and leaves every
 /// settled cost as it was.
 pub async fn update_pricing(app: &AppHandle, state: &Arc<AppState>) -> Result<()> {
+    // The daily update and the button can coincide, and both write one file. The second then
+    // finds nothing newer.
+    static UPDATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = UPDATING.lock().await;
     let updated = crate::pricing::update().await.inspect_err(|error| {
         crate::log::write(format!("the pricing catalog could not be updated: {error:#}"));
     })?;

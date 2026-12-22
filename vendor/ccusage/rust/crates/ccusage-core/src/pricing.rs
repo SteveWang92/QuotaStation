@@ -99,6 +99,7 @@ struct LiteLlmPricing {
     output_cost_per_token_above_200k_tokens: Option<f64>,
     cache_creation_input_token_cost_above_200k_tokens: Option<f64>,
     cache_read_input_token_cost_above_200k_tokens: Option<f64>,
+    input_cost_per_token_priority: Option<f64>,
     max_input_tokens: Option<u64>,
     provider_specific_entry: Option<ProviderSpecificEntry>,
     /// Set by `lift_whole_request_tier`; LiteLLM states the boundary in the field names.
@@ -121,6 +122,7 @@ struct CompactLiteLlmPricing {
     cca: Option<f64>,
     cra: Option<f64>,
     lt: Option<u64>,
+    ip: Option<f64>,
     ctx: Option<u64>,
     fast: Option<f64>,
 }
@@ -328,6 +330,11 @@ impl PricingMap {
                 .provider_specific_entry
                 .and_then(|entry| entry.fast)
                 .or_else(|| fast_multiplier_overrides.multiplier_for(&model))
+                // Codex's fast tier is OpenAI's priority one, which the catalog prices.
+                .or_else(|| {
+                    let ratio = pricing.input_cost_per_token_priority? / input;
+                    ratio.is_finite().then(|| (ratio * 1000.0).round() / 1000.0)
+                })
                 .unwrap_or(1.0);
             // A GPT model without a cache-write rate bills cache writes as plain input.
             let (cache_create_default, cache_create_above_default) = if model.starts_with("gpt-") {
@@ -1225,6 +1232,7 @@ fn parse_litellm_pricing(value: Value) -> Option<LiteLlmPricing> {
             cache_creation_input_token_cost_above_200k_tokens: compact.cca,
             cache_read_input_token_cost_above_200k_tokens: compact.cra,
             long_context_threshold: compact.lt,
+            input_cost_per_token_priority: compact.ip,
             max_input_tokens: compact.ctx,
             provider_specific_entry: compact
                 .fast
@@ -2196,6 +2204,7 @@ mod tests {
         let gpt = embedded.find("gpt-6.1-sol").unwrap();
         assert_eq!(gpt.long_context_threshold, Some(272_000));
         assert_eq!(gpt.input_above_200k, Some(4e-6));
+        assert_eq!(embedded.find("gpt-6.2-sol").unwrap().fast_multiplier, 2.0);
     }
 
     #[test]
