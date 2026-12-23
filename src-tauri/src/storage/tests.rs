@@ -453,6 +453,24 @@ async fn a_total_kept_because_a_model_was_repriced_stays_kept_once_its_log_is_go
 }
 
 #[tokio::test]
+async fn a_repriced_total_whose_log_is_gone_before_the_first_parse_is_kept() {
+    let (storage, _database) = open_storage().await;
+    // Opus 5 was 2.0 when the total was stored and 1.5 when it was scaled across both.
+    store_unsplit_session(
+        &storage,
+        "repriced",
+        &[("claude-opus-5", 100, 1.2), ("claude-opus-5-5", 50, 0.8)],
+    )
+    .await;
+    store_session_day(&storage, &[("claude-opus-5", 100, 2.0), ("claude-opus-5-5", 50, 1.0)]).await;
+    storage
+        .save_session_costs(CODEX, &[], "2026-11-25T15:00:00Z")
+        .await
+        .expect("store a parse that no longer names the session");
+    assert_eq!(stored_session_cost(&storage, "repriced").await, 2.0);
+}
+
+#[tokio::test]
 async fn a_price_settled_under_an_earlier_cost_calculation_is_priced_again() {
     let (storage, _database) = open_storage().await;
     let history = |cost_usd: f64| HistorySnapshot {

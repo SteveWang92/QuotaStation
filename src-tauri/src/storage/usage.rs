@@ -509,10 +509,14 @@ impl Storage {
     /// Such a row's split is its total scaled across what its models cost when it was
     /// converted, so the split gives those costs up to one factor. A model whose tokens are
     /// the whole of its day row on a day the session spans has that row's settled cost as
-    /// its own, which fixes the factor. When some of the recovered costs add up to the
-    /// stored total, the rest are what the old catalog missed, and the session is stored at
-    /// all of them as split. Otherwise the row is kept: its day rows outlive their logs
-    /// unchanged, so no later attempt finds more.
+    /// its own, which fixes the factor. When the costs that gives some of the other models
+    /// add up to the stored total, the fixing model is one the old catalog missed, and the
+    /// session is stored at all of them as split. Otherwise the row is kept: its day rows
+    /// outlive their logs unchanged, so no later attempt finds more.
+    ///
+    /// A model the old catalog did price cannot fix the factor: its day row equals its part
+    /// of the total whatever the others cost, so nothing would show that a model had been
+    /// repriced before the row was converted.
     async fn price_unsplit_sessions_from_days(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         provider_id: i64,
@@ -557,7 +561,7 @@ impl Storage {
     }
 
     /// What each of a scaled session's models cost, recovered from a day row, or `None`
-    /// when no day row fixes it or the recovered costs show nothing the old catalog missed.
+    /// when no day row of a model the old catalog missed fixes it.
     async fn split_from_days(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         provider_id: i64,
@@ -577,7 +581,7 @@ impl Storage {
         ) else {
             return Ok(None);
         };
-        for model in split {
+        for (index, model) in split.iter().enumerate() {
             let day_cost: Option<f64> = sqlx::query_scalar(
                 "SELECT estimated_cost_usd FROM daily_usage WHERE provider_instance_id = ? \
                      AND device = ? AND model = ? AND total_tokens = ? \
@@ -600,10 +604,11 @@ impl Storage {
                 .iter()
                 .map(|each| SessionModelCost { cost_usd: each.cost_usd / factor, ..each.clone() })
                 .collect();
-            let full: f64 = recovered.iter().map(|each| each.cost_usd).sum();
-            let missed =
-                priced_by_some_of(total, &recovered) && (full - total).abs() > SAME_PRICE_USD;
-            return Ok(missed.then_some(recovered));
+            let mut others = recovered.clone();
+            others.remove(index);
+            if priced_by_some_of(total, &others) {
+                return Ok(Some(recovered));
+            }
         }
         Ok(None)
     }

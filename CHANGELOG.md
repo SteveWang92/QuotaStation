@@ -10,6 +10,7 @@ on `main`, with the matching section below as its notes.
 ### Fixed
 
 - Claude quota stays available after Windows restarts or QuotaStation is upgraded.
+- Upgrading keeps an old session's cost when its log is gone and a model was repriced.
 
 ## [1.6.0] - 2026-12-22
 

@@ -105,7 +105,8 @@ did, and the rest are the ones that catalog could not price. When none do, a mod
 repriced since and the row keeps its total for good. When the session's log is gone before
 either, the same test is made once against this machine's day rows: a model whose tokens are
 the whole of its day row on a day the session spans takes that row's settled cost, which
-gives what its other models cost too. Each row states which of these its model costs are —
+gives what its other models cost too. The session is split only when some of those others add
+up to its total, so a repriced total is not taken for one that missed a model. Each row states which of these its model costs are —
 a real split, a total still scaled across its models, or a total kept — in `split_kind`.
 
 Every session the parsers read is stored on its own as well as in the day it belongs to:
