@@ -30,6 +30,7 @@ use crate::domain::{
     CRITICAL_PERCENT, Freshness, LimitKind, LimitWindow, MAX_USED_PERCENT, PaceLevel, QuotaLevel,
     WARNING_PERCENT, WindowSource, pace_level,
 };
+use crate::git::{ReleaseReminder, ReleaseStatus};
 use crate::providers::ProviderKind;
 use crate::settings::{
     ColourMode, ProviderLabelStyle, QuotaFormat, STATUS_LINE_ROWS, SeparatorStyle,
@@ -497,6 +498,8 @@ fn view_of<'a>(
     let operation =
         repository.as_deref().filter(|_| wants("gitOperation")).and_then(crate::git::operation);
     let stash = repository.as_deref().filter(|_| wants("stash")).and_then(crate::git::stash_count);
+    let release =
+        repository.as_deref().filter(|_| wants("release")).and_then(crate::git::release_status);
     let labels = settings.status_line_provider_labels;
     let today = summary.as_ref().and_then(today_totals);
     let week = summary.as_ref().and_then(week_totals);
@@ -515,6 +518,7 @@ fn view_of<'a>(
         operation,
         stash,
         head: git.head,
+        release,
         large_context: input.and_then(|input| input.exceeds_200k_tokens).unwrap_or(false),
         lines_changed: cost.and_then(|cost| {
             Some((cost.total_lines_added?, cost.total_lines_removed.unwrap_or(0)))
@@ -651,6 +655,22 @@ fn tag_text(describe: &str) -> String {
     }
 }
 
+/// The unreleased work in a repository, or the version waiting to be shipped. Nothing in a
+/// repository with no version tag, or one with nothing since it.
+fn release_text(release: &ReleaseStatus, within: &str, in_colour: bool) -> Option<String> {
+    if let Some(version) = &release.prepared {
+        return Some(format!("v{version} prepared"));
+    }
+    let lines = release.review_lines.filter(|_| release.commits > 0)?;
+    let text = format!("unreleased {}{within}{} lines", release.commits, tokens_short(lines));
+    let colour = match release.reminder {
+        ReleaseReminder::Soon if in_colour => YELLOW,
+        ReleaseReminder::Now if in_colour => RED,
+        _ => return Some(text),
+    };
+    Some(format!("{colour}{text}{RESET}"))
+}
+
 /// Today's tokens across every provider, and their cost where any provider priced them.
 fn today_totals(summary: &QuotaSummary) -> Option<(u64, Option<f64>)> {
     let tokens: u64 = summary.providers.iter().map(|provider| provider.today_tokens).sum();
@@ -688,6 +708,7 @@ struct StatusLineView<'a> {
     operation: Option<String>,
     stash: Option<usize>,
     head: Option<crate::git::HeadCommit>,
+    release: Option<ReleaseStatus>,
     large_context: bool,
     /// Lines this session added and removed.
     lines_changed: Option<(u64, u64)>,
@@ -862,7 +883,7 @@ fn separators(style: SeparatorStyle) -> (&'static str, &'static str) {
 fn group(id: &str) -> &str {
     match id {
         "model" | "mode" | "agent" | "outputStyle" | "vimMode" => "model",
-        "directory" | "branch" | "gitOperation" | "stash" | "lastCommit" | "tag"
+        "directory" | "branch" | "gitOperation" | "stash" | "lastCommit" | "tag" | "release"
         | "pullRequest" => "project",
         "context" | "largeContext" | "cache" => "request",
         "linesChanged" | "duration" => "work",
@@ -977,6 +998,9 @@ fn status_line(view: &StatusLineView) -> String {
                 .as_ref()
                 .map(|head| format!("commit {}", ago(view.now - head.committed_at))),
             "tag" => view.head.as_ref().and_then(|head| head.describe.as_deref()).map(tag_text),
+            "release" => view.release.as_ref().and_then(|release| {
+                release_text(release, within, layout.colour == ColourMode::Full)
+            }),
             "largeContext" => view.large_context.then(|| {
                 if layout.colour == ColourMode::Full {
                     format!("{RED}ctx >200k{RESET}")
@@ -1184,6 +1208,7 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
             committed_at: now - 3 * 3_600,
             describe: Some("v1.4.0-6-g1a2b3c4".to_string()),
         }),
+        release: Some(ReleaseStatus::unreleased(22, 3_400, ReleaseReminder::Soon)),
         large_context: true,
         lines_changed: Some((156, 23)),
         duration_ms: Some((45 * 60_000, Some(18 * 60_000))),
@@ -1489,6 +1514,7 @@ mod tests {
             operation: None,
             stash: None,
             head: None,
+            release: None,
             large_context: false,
             lines_changed: None,
             duration_ms: None,
@@ -1806,6 +1832,40 @@ mod tests {
             "commit 3h ago \u{b7} v1.1.0+6\n\
              week 85M $120.50 | CDX 5h reset early 2h ago \u{b7} CDX credits 2 | quota read 4m ago"
         );
+    }
+
+    #[test]
+    fn unreleased_work_is_coloured_once_a_release_is_due() {
+        let drawn = |release: ReleaseStatus, colour: ColourMode| {
+            let mut session = view(None, Vec::new());
+            enable(&mut session, &["release"]);
+            session.layout.colour = colour;
+            session.release = Some(release);
+            status_line(&session)
+        };
+        let unreleased = ReleaseStatus::unreleased;
+        let small = unreleased(6, 420, ReleaseReminder::None);
+        let soon = unreleased(22, 3_400, ReleaseReminder::Soon);
+        let now = unreleased(41, 7_900, ReleaseReminder::Now);
+        assert_eq!(drawn(small, ColourMode::Full), "unreleased 6 \u{b7} 420 lines");
+        assert_eq!(
+            drawn(soon.clone(), ColourMode::Full),
+            format!("{YELLOW}unreleased 22 \u{b7} 3.4k lines{RESET}")
+        );
+        assert_eq!(
+            drawn(now, ColourMode::Full),
+            format!("{RED}unreleased 41 \u{b7} 7.9k lines{RESET}")
+        );
+        for colour in [ColourMode::QuotaOnly, ColourMode::None] {
+            assert_eq!(drawn(soon.clone(), colour), "unreleased 22 \u{b7} 3.4k lines");
+        }
+        let prepared = ReleaseStatus { prepared: Some("1.5.0".to_string()), ..soon.clone() };
+        assert_eq!(drawn(prepared, ColourMode::Full), "v1.5.0 prepared");
+        // A line with nothing to say still names the application.
+        let nothing_new = ReleaseStatus { commits: 0, ..soon.clone() };
+        assert_eq!(drawn(nothing_new, ColourMode::Full), "QuotaStation");
+        let no_tag = ReleaseStatus { review_lines: None, ..soon };
+        assert_eq!(drawn(no_tag, ColourMode::Full), "QuotaStation");
     }
 
     #[test]

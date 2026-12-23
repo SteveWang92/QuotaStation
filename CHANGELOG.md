@@ -7,6 +7,10 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- The Claude Code status line can show how much unreleased work a repository carries.
+
 ### Fixed
 
 - Claude quota stays available after Windows restarts or QuotaStation is upgraded.

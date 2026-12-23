@@ -28,6 +28,7 @@ const SEGMENT_NAMES: Record<string, string> = {
   stash: "Stash entries",
   lastCommit: "Time since the last commit",
   tag: "Latest tag and commits since it",
+  release: "Unreleased work",
   pullRequest: "Pull request",
   context: "Context",
   largeContext: "Context over 200k warning",

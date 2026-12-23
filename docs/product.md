@@ -204,7 +204,9 @@ widget opens the same panel beside the widget.
 - Optional segments, off by default: the rest of the payload (session name, agent, output
   style, vim mode, version, lines changed, session and API time, the 200k context flag); Git's
   stash and in-progress operation (read from files) and last commit time and tag distance (one
-  `git log` behind the same cache); and QuotaStation's own counts — seven-day totals, the latest
+  `git log` behind the same cache); unreleased work, read from the `changedeck-status.json` the
+  `changedeck` release CLI leaves in the Git common directory, which owns the figures and
+  thresholds; and QuotaStation's own counts — seven-day totals, the latest
   reset, reset credits, and the summary's age — which reach the bridge through the quota
   summary. Rows run session and project, then what Claude Code reported, then what
   QuotaStation counted.
