@@ -286,8 +286,12 @@ step with the tick count has moved:
   holds too, which is why the panel says so rather than going quietly stale.
 - The status-line bridge is a separate process, and dates each reading by the system clock
   and the tick count both. A reading whose two ages agree is moved onto the core's time by
-  that age; one whose ages differ straddles a clock move or a restart of Windows and is set
-  aside until the bridge writes the next.
+  that age. The tick count starts again with Windows, so a reading whose tick count is above
+  the current one, or that is older than Windows has been running, was made before a restart
+  and is moved by its age on the system clock alone, as is a version 1 reading, which has no
+  tick count. Any other reading whose ages differ straddles a clock move and is set aside
+  until the bridge writes the next. A clock set forward by more than Windows had been running
+  when the reading was made looks the same as a restart, and only makes the reading look older.
 
 Each move and its settlement is stored in `clock_events` with the trusted time and how far the
 system clock sat from it, so a stretch of uncertain time can be found later.

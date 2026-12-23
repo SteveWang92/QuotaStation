@@ -227,23 +227,36 @@ pub fn read_windows() -> Result<Vec<LimitWindow>> {
     windows_from(&reading, crate::clock::now().as_second())
 }
 
-/// The bridge is a separate process that dates a reading by the system clock and the tick
-/// count both. While the two agree on its age, the reading is moved onto the trusted time by
-/// that age; when they do not, the system clock moved or Windows restarted since it was
-/// written, and it is set aside until the bridge writes the next one. A reading of an
-/// earlier format carries no tick count and is set aside the same way.
+/// The stored reading moved onto the trusted time by its age, or `None` while that age is
+/// unknown, which lasts until the bridge writes the next one.
 fn load_reading() -> Result<Option<Reading>> {
     let Some(reading) = load_raw_reading()? else { return Ok(None) };
-    if reading.format_version < READING_FORMAT_VERSION {
+    let system_ms = jiff::Timestamp::now().as_millisecond();
+    let Some(age_ms) = age_of(&reading, system_ms, crate::clock::monotonic_ms()) else {
         return Ok(None);
-    }
-    let age_by_clock_ms = jiff::Timestamp::now().as_millisecond() - reading.observed_at * 1_000;
-    let age_by_ticks_ms = crate::clock::monotonic_ms() - reading.observed_tick_ms;
-    if (age_by_clock_ms - age_by_ticks_ms).abs() > crate::clock::MOVE_TOLERANCE_MS {
-        return Ok(None);
-    }
-    let observed_at = (crate::clock::now().as_millisecond() - age_by_ticks_ms).div_euclid(1_000);
+    };
+    let observed_at = (crate::clock::now().as_millisecond() - age_ms).div_euclid(1_000);
     Ok(Some(Reading { observed_at, ..reading }))
+}
+
+/// How long ago a reading was observed, in milliseconds, or `None` when the system clock
+/// moved since.
+///
+/// The bridge is a separate process that dates a reading by the system clock and the tick
+/// count both, and the tick count gives the age while the two agree. The tick count starts
+/// again with Windows, so a reading from before that start is aged by the system clock
+/// alone: one whose tick count is above the current one, or that is older than Windows has
+/// been running. So is a version 1 reading, which carries no tick count.
+fn age_of(reading: &Reading, system_ms: i64, tick_ms: i64) -> Option<i64> {
+    let by_clock_ms = system_ms - reading.observed_at * 1_000;
+    let by_ticks_ms = tick_ms - reading.observed_tick_ms;
+    let has_ticks = reading.format_version >= 2;
+    if has_ticks && (by_clock_ms - by_ticks_ms).abs() <= crate::clock::MOVE_TOLERANCE_MS {
+        return Some(by_ticks_ms);
+    }
+    let clock_only = !has_ticks || by_ticks_ms < 0 || by_clock_ms > tick_ms;
+    // A reading dated ahead of the system clock means the clock was set back.
+    (clock_only && by_clock_ms >= -crate::clock::MOVE_TOLERANCE_MS).then_some(by_clock_ms)
 }
 
 /// When the bridge last recorded a reading, for the interface to explain how current the
@@ -1386,6 +1399,40 @@ mod tests {
         let now = 1_800_000_000;
         let old = Reading { observed_at: now - MAX_READING_AGE_SECS - 1, ..reading(now) };
         assert!(windows_from(&old, now).expect("old reading is ignored").is_empty());
+    }
+
+    const HOUR_MS: i64 = 3_600_000;
+
+    /// The age of a reading observed at `now` after ten hours of uptime, looked at later.
+    fn age_after(clock_ms: i64, tick_ms: i64) -> Option<i64> {
+        let now = 1_800_000_000;
+        let stored = Reading { observed_tick_ms: 10 * HOUR_MS, ..reading(now) };
+        age_of(&stored, now * 1_000 + clock_ms, tick_ms)
+    }
+
+    #[test]
+    fn a_reading_survives_a_windows_restart() {
+        assert_eq!(age_after(HOUR_MS, HOUR_MS / 2), Some(HOUR_MS), "just restarted");
+        assert_eq!(
+            age_after(20 * HOUR_MS, 12 * HOUR_MS),
+            Some(20 * HOUR_MS),
+            "running longer than before the restart"
+        );
+    }
+
+    #[test]
+    fn a_reading_from_before_a_clock_change_is_set_aside() {
+        assert_eq!(age_after(HOUR_MS, 11 * HOUR_MS), Some(HOUR_MS), "the clock kept pace");
+        assert_eq!(age_after(3 * HOUR_MS, 11 * HOUR_MS), None, "set forward");
+        assert_eq!(age_after(-HOUR_MS, 11 * HOUR_MS), None, "set back");
+        assert_eq!(age_after(-HOUR_MS, HOUR_MS), None, "set back across a restart");
+    }
+
+    #[test]
+    fn a_version_1_reading_is_aged_by_the_system_clock() {
+        let now = 1_800_000_000;
+        let stored = Reading { format_version: 0, ..reading(now) };
+        assert_eq!(age_of(&stored, now * 1_000 + HOUR_MS, 11 * HOUR_MS), Some(HOUR_MS));
     }
 
     #[test]

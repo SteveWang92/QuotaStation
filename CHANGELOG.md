@@ -7,6 +7,10 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude quota stays available after Windows restarts or QuotaStation is upgraded.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
