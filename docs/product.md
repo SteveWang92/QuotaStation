@@ -405,6 +405,6 @@ ccusage subset is copied into the project.
   library the repository does not have; adding them is Steve's call.
 - Code signing, CSV export, and full backup and restore are out until a user asks.
 - The repository is public with one ruleset on `main` and `dev`: external changes need a pull
-  request and the `Lint, test and build` check, squash merges only, no deletion or force push,
+  request and the `Lint, test and build` check, merge or squash only, no deletion or force push,
   Steve as the only bypass actor. Secret scanning, push protection, and private vulnerability
   reporting are on.
