@@ -515,8 +515,9 @@ button { font: inherit; }
   position: absolute;
   top: 6px;
   z-index: 2;
+  width: max-content;
   min-width: 172px;
-  transform: translateX(-50%);
+  max-width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--line);
   border-radius: 4px;

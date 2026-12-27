@@ -14,6 +14,7 @@ on `main`, with the matching section below as its notes.
 ### Fixed
 
 - A status line wider than the terminal continues on the next line.
+- Chart tooltips widen to show full model names.
 - Claude quota stays available after Windows restarts or QuotaStation is upgraded.
 - Upgrading keeps an old session's cost when its log is gone and a model was repriced.
 

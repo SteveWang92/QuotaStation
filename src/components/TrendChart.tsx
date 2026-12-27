@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   axisScale,
   bandGeometry,
@@ -155,6 +155,8 @@ export function TrendChart({
 }: TrendChartProps) {
   const [attachPlot, width] = useMeasuredWidth();
   const [hovered, setHovered] = useState<number | null>(null);
+  const tooltip = useRef<HTMLDivElement | null>(null);
+  const [tooltipWidth, setTooltipWidth] = useState(0);
 
   const plotWidth = Math.max(0, width - LEFT_GUTTER - RIGHT_PADDING);
   const totals = buckets.map((_, index) =>
@@ -177,6 +179,12 @@ export function TrendChart({
   const hoveredIndex = hovered !== null && hovered < buckets.length ? hovered : null;
   const activeIndex = hoveredIndex ?? (selectedBucket ? buckets.indexOf(selectedBucket) : -1);
   const tooltipIndex = activeIndex >= 0 ? activeIndex : null;
+
+  // The tooltip is as wide as its longest row, which differs from bucket to bucket, and its
+  // place is worked out from that width before it is painted.
+  useLayoutEffect(() => {
+    setTooltipWidth(tooltip.current?.offsetWidth ?? 0);
+  });
 
   function moveHover(step: number) {
     if (buckets.length === 0) return;
@@ -385,10 +393,14 @@ export function TrendChart({
           {tooltipIndex !== null && width > 0 ? (
             <div
               className="chart-tooltip"
+              ref={tooltip}
               style={{
-                left: Math.min(
-                  Math.max(LEFT_GUTTER + bands.center(tooltipIndex), 90),
-                  Math.max(90, width - 90),
+                left: Math.max(
+                  0,
+                  Math.min(
+                    LEFT_GUTTER + bands.center(tooltipIndex) - tooltipWidth / 2,
+                    width - tooltipWidth,
+                  ),
                 ),
               }}
             >
