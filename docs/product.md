@@ -215,6 +215,9 @@ widget opens the same panel beside the widget.
   style, and a colour mode. Neighbouring segments of one group (model, project, request) take
   the light separator, which is what lets the default layout reproduce the fixed line exactly;
   files carrying the older switches migrate to the layout they described.
+- A row wider than the terminal goes on below, split between segments, because Claude Code cuts
+  a long line off. The width is `COLUMNS`, which Claude Code sets for the command, less the four
+  columns it keeps as spacing.
 - The settings preview renders a sample session through the same `status_line()`; the renderer
   only turns its ANSI colours into theme tokens. Arbitrary commands inside the line stay out.
 - Installed only from an explicit confirmation; it reports rather than replaces a foreign status

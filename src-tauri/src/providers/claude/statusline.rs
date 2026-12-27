@@ -25,6 +25,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthStr;
 
 use crate::domain::{
     CRITICAL_PERCENT, Freshness, LimitKind, LimitWindow, MAX_USED_PERCENT, PaceLevel, QuotaLevel,
@@ -569,8 +570,19 @@ fn view_of<'a>(
         today,
         quotas: quota_segments(windows_from_payload(limits), summary, labels),
         layout,
+        width: terminal_width(),
         now,
     }
+}
+
+/// The columns Claude Code keeps to itself, two on each side of the status line.
+const RESERVED_COLUMNS: usize = 4;
+
+/// How much of a row the line may fill. Claude Code states the terminal's width in
+/// `COLUMNS` each time it runs the command, whose own output is not a terminal to ask.
+fn terminal_width() -> Option<usize> {
+    let columns: usize = env::var("COLUMNS").ok()?.parse().ok()?;
+    columns.checked_sub(RESERVED_COLUMNS).filter(|width| *width > 0)
 }
 
 /// The last seven days' tokens across every provider, and their cost where priced.
@@ -725,6 +737,9 @@ struct StatusLineView<'a> {
     /// One entry per provider that has something to report.
     quotas: Vec<QuotaSegment>,
     layout: StatusLineLayout,
+    /// The columns a line may fill before Claude Code cuts it off, or `None` when nothing
+    /// says how wide the terminal is.
+    width: Option<usize>,
     now: i64,
 }
 
@@ -1061,7 +1076,14 @@ fn status_line(view: &StatusLineView) -> String {
         {
             let Some(text) = text(&segment.id) else { continue };
             if let Some(previous) = previous {
-                line.push_str(if previous == group(&segment.id) { within } else { between });
+                let separator = if previous == group(&segment.id) { within } else { between };
+                // Claude Code cuts a line that is too long, so a row too long for the
+                // terminal goes on below instead.
+                if view.width.is_some_and(|width| columns(&[&line, separator, &text]) > width) {
+                    lines.push(std::mem::take(&mut line));
+                } else {
+                    line.push_str(separator);
+                }
             }
             line.push_str(&text);
             previous = Some(group(&segment.id));
@@ -1076,6 +1098,19 @@ fn status_line(view: &StatusLineView) -> String {
         return "QuotaStation".to_string();
     }
     lines.join("\n")
+}
+
+/// The terminal columns some text takes, its colour codes taking none.
+fn columns(parts: &[&str]) -> usize {
+    parts
+        .iter()
+        .flat_map(|part| part.split('\u{1b}').enumerate())
+        // Everything after an escape starts with the rest of its colour code.
+        .map(|(index, piece)| match piece.split_once('m') {
+            Some((_, text)) if index > 0 => text.width(),
+            _ => piece.width(),
+        })
+        .sum()
 }
 
 /// The quota windows this very payload reported, which are always newer than anything on
@@ -1224,6 +1259,7 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
         today: Some((12_400_000, Some(18.25))),
         quotas: samples.collect(),
         layout: layout.normalized(),
+        width: None,
         now,
     })
 }
@@ -1525,6 +1561,7 @@ mod tests {
             today: None,
             quotas,
             layout: StatusLineLayout::default(),
+            width: None,
             now: NOW,
         }
     }
@@ -1594,6 +1631,23 @@ mod tests {
              ctx 19% (189.3k/1.0M) | $0.12\n\
              CLD 5h 24% (4h02m) · 7d 41% (5d) | CDX 5h 62% (2h10m)"
         );
+    }
+
+    #[test]
+    fn a_row_too_long_for_the_terminal_goes_on_below_instead_of_being_cut() {
+        let mut session = view(Some("Opus"), two_providers());
+        session.directory = Some("\u{9879}\u{76ee}".to_string());
+        session.branch = Some("dev".to_string());
+        session.width = Some(29);
+        assert_eq!(
+            plain(&status_line(&session)),
+            "Opus | \u{9879}\u{76ee} \u{b7} dev\n\
+             CLD 5h 24% (4h02m) \u{b7} 7d 41% (5d)\n\
+             CDX 5h 62% (2h10m)"
+        );
+        // Four columns of Chinese text, so this one no longer fits on the first row.
+        session.width = Some(16);
+        assert!(plain(&status_line(&session)).starts_with("Opus | \u{9879}\u{76ee}\ndev\n"));
     }
 
     #[test]
