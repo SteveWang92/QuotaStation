@@ -36,6 +36,9 @@ fn read_item(item: &Value, at: Option<&str>, log: &mut LogBuilder) {
             let text = content_text(&item["content"]);
             match item["role"].as_str() {
                 Some("assistant") => log.reply(&text),
+                Some("user") if text.starts_with("<turn_aborted>") => {
+                    log.note("The turn was interrupted.");
+                }
                 Some("user") if !is_injected(&text) => log.prompt(&text, at),
                 _ => {}
             }
@@ -57,14 +60,18 @@ fn read_item(item: &Value, at: Option<&str>, log: &mut LogBuilder) {
     }
 }
 
-/// Whether Codex wrote a message in the user's place: the repository's instructions, or a
-/// block of context named by the tag it opens with.
+/// Whether Codex wrote a message in the user's place. Only the openings it is known to write
+/// count, because a user's own prompt can begin with markup too.
 fn is_injected(text: &str) -> bool {
-    text.starts_with("# AGENTS.md")
-        || text.strip_prefix('<').is_some_and(|rest| {
-            let tag = rest.split(['>', ' ']).next().unwrap_or_default();
-            tag != "image" && tag.contains('_')
-        })
+    [
+        "# AGENTS.md instructions",
+        "<environment_context>",
+        "<user_instructions>",
+        "<recommended_plugins>",
+        "<codex_internal_context",
+    ]
+    .iter()
+    .any(|opening| text.starts_with(opening))
 }
 
 #[cfg(test)]
@@ -77,7 +84,7 @@ mod tests {
         let lines = [
             r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions"}]}}"##,
             r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd</environment_context>"}]}}"#,
-            r#"{"type":"response_item","timestamp":"2026-11-15T03:38:03Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"List them"}]}}"#,
+            r#"{"type":"response_item","timestamp":"2026-11-15T03:38:03Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<my_list> List them"}]}}"#,
             r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c1","arguments":"{\"cmd\":\"ls\"}"}}"#,
             r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"a.rs"}]}}"#,
             r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"One file"}]}}"#,
@@ -93,7 +100,7 @@ mod tests {
         assert_eq!(
             entries,
             [
-                (EntryKind::Prompt, "List them"),
+                (EntryKind::Prompt, "<my_list> List them"),
                 (EntryKind::Tool, "cmd: ls"),
                 (EntryKind::Reply, "One file"),
             ]

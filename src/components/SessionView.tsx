@@ -27,7 +27,9 @@ export function SessionView({ session, onClose }: { session: SessionCost; onClos
   const [log, setLog] = useState<SessionLog | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const { provider, sessionId } = session;
+  const tokens = session.usage.total;
 
+  // The log is read again whenever the session has used more, so one still running keeps up.
   useEffect(() => {
     let current = true;
     invoke<SessionLog | null>("get_session_log", {
@@ -47,7 +49,7 @@ export function SessionView({ session, onClose }: { session: SessionCost; onClos
     return () => {
       current = false;
     };
-  }, [provider, sessionId, start]);
+  }, [provider, sessionId, start, tokens]);
 
   const reported = session.reportedCostUsd;
   const gap = reported === null ? null : formatDelta(session.computedCostUsd, reported);

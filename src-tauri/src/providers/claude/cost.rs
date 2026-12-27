@@ -132,11 +132,14 @@ struct CostState {
 /// last one stands.
 fn read_client_records(file: &Path, records: &mut ClientRecords) {
     let Ok(handle) = File::open(file) else { return };
+    // A log can open with another session's records, and a subagent's log carries its parent's
+    // id, so only the session the file is named after takes a folder from it.
+    let own = format!(r#""sessionId":"{}""#, file.file_stem().unwrap_or_default().display());
     let mut has_project = false;
     for line in BufReader::new(handle).lines().map_while(Result::ok) {
         let names = line.starts_with(r#"{"type":"custom-title""#)
             || line.starts_with(r#"{"type":"ai-title""#);
-        if (names || (!has_project && line.contains(r#""cwd":""#)))
+        if (names || (!has_project && line.contains(r#""cwd":""#) && line.contains(&own)))
             && let Ok(record) = serde_json::from_str::<NameRecord>(&line)
         {
             let name = records.names.entry(record.session_id).or_default();
@@ -145,7 +148,7 @@ fn read_client_records(file: &Path, records: &mut ClientRecords) {
             // A session can move between folders; the one it started in names it.
             if let Some(cwd) = record.cwd {
                 has_project = true;
-                name.project = name.project.take().or_else(|| folder_name(&cwd));
+                name.project = folder_name(&cwd);
             }
         }
         // The type appears in every record; the string narrows the parse to the few lines
@@ -298,10 +301,12 @@ mod tests {
         let directory = std::env::temp_dir().join("quotastation-cost-state");
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("create cost fixture");
-        let file = directory.join("session.jsonl");
+        let file = directory.join("a.jsonl");
         std::fs::write(
             &file,
             concat!(
+                r#"{"type":"user","cwd":"D:\\Projects\\earlier","sessionId":"b"}"#,
+                "\n",
                 r#"{"type":"user","message":{"role":"user"},"cwd":"D:\\Projects\\demo","sessionId":"a"}"#,
                 "\n",
                 r#"{"type":"custom-title","customTitle":"Chosen","sessionId":"a"}"#,

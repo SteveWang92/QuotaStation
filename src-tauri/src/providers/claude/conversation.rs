@@ -1,5 +1,7 @@
 //! Claude Code's session log as a conversation.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use super::timing::TimingReader;
@@ -7,6 +9,7 @@ use crate::session_log::{LogBuilder, SessionTiming, content_text, median};
 
 pub fn read(lines: impl Iterator<Item = String>, log: &mut LogBuilder) -> SessionTiming {
     let mut timings = TimingReader::default();
+    let mut seen = HashSet::new();
     for line in lines {
         timings.read(&line);
         // Requests and their bookkeeping make up most of a log, so only the lines that can
@@ -21,7 +24,10 @@ pub fn read(lines: impl Iterator<Item = String>, log: &mut LogBuilder) -> Sessio
             .iter()
             .any(|marker| line.contains(marker));
         if candidate && let Ok(record) = serde_json::from_str::<Value>(&line) {
-            read_record(&record, log);
+            // Claude Code can write a stretch of its log again, under the same ids.
+            if record["uuid"].as_str().is_none_or(|id| seen.insert(id.to_string())) {
+                read_record(&record, log);
+            }
         }
     }
     let timings = timings.finish();
@@ -88,14 +94,33 @@ fn said(text: &str, origin: &Value, at: Option<&str>, log: &mut LogBuilder) {
     if text.is_empty() {
         return;
     }
-    if let Some(command) = tagged(text, "command-name") {
+    let origin = origin["kind"].as_str();
+    // Markup counts only where it opens the message: a user can quote any of it.
+    if text.starts_with("<command-")
+        && let Some(command) = tagged(text, "command-name")
+    {
         let arguments = tagged(text, "command-args").unwrap_or_default();
         log.prompt(format!("{command} {arguments}").trim(), at);
-    } else if let Some(output) = tagged(text, "local-command-stdout") {
+    } else if text.starts_with("<bash-input>")
+        && let Some(command) = tagged(text, "bash-input")
+    {
+        log.prompt(&format!("! {command}"), at);
+    } else if text.starts_with("<bash-stdout>") {
+        let output =
+            ["bash-stdout", "bash-stderr"].map(|tag| tagged(text, tag).unwrap_or_default());
+        log.note(&output.join("\n"));
+    } else if text.starts_with("<local-command-stdout>")
+        && let Some(output) = tagged(text, "local-command-stdout")
+    {
         log.note(output);
-    } else if let Some(task) = tagged(text, "task-notification") {
+    } else if origin.is_none() && text.starts_with("[Request interrupted by user") {
+        log.note(text);
+    } else if origin != Some("human")
+        && text.starts_with("<task-notification>")
+        && let Some(task) = tagged(text, "task-notification")
+    {
         log.note(tagged(task, "summary").unwrap_or(task));
-    } else if origin["kind"].as_str().is_none_or(|kind| kind == "human") {
+    } else if origin.is_none_or(|kind| kind == "human") {
         log.prompt(text, at);
     } else {
         log.note(text);
@@ -122,8 +147,10 @@ mod tests {
             r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.rs"}}]}}"#,
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"missing","is_error":true}]}}"#,
             r#"{"type":"user","message":{"role":"user","content":"<task-notification><summary>Build finished</summary></task-notification>"},"origin":{"kind":"task-notification"}}"#,
-            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done"}]}}"#,
-            r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"And this","origin":{"kind":"human"}}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done"}]},"uuid":"u1"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done"}]},"uuid":"u1"}"#,
+            r#"{"type":"user","message":{"role":"user","content":"[Request interrupted by user]"}}"#,
+            r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"Why <task-notification>x</task-notification>?","origin":{"kind":"human"}}}"#,
         ];
         let mut log = LogBuilder::default();
         read(lines.into_iter().map(str::to_string), &mut log);
@@ -140,8 +167,9 @@ mod tests {
                     (EntryKind::Tool, "file_path: a.rs"),
                     (EntryKind::Note, "Build finished"),
                     (EntryKind::Reply, "Done"),
+                    (EntryKind::Note, "[Request interrupted by user]"),
                 ],
-                vec![(EntryKind::Prompt, "And this")],
+                vec![(EntryKind::Prompt, "Why <task-notification>x</task-notification>?")],
             ]
         );
         assert_eq!(turns[0].entries[1].output.as_deref(), Some("missing"));
