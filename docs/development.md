@@ -257,8 +257,9 @@ QuotaStation stores its processed data at:
 %APPDATA%\me.stevewang.quotastation\quotastation.db
 ```
 
-The database contains usage totals, quota readings, refresh results, and the pricing source. It
-does not store prompts, source code, raw session records, credentials, or full source paths.
+The database contains usage totals, quota readings, session titles and folder names, refresh
+results, and the pricing source. It does not store prompts, source code, raw session records,
+credentials, or full source paths.
 
 The same directory holds `quotastation.log`. Built executables are windowed applications with
 no console, and the status-line bridge is a process that lives for milliseconds inside Claude
@@ -310,7 +311,7 @@ comes from. When running the application locally:
   during which a log shrank, disappeared or changed without growing is discarded and
   retried. The interface updates after the complete refresh rather than showing partially
   updated totals.
-- The Claude Code status-line bridge is installed from the settings page, which registers
+- The Claude Code status-line bridge is installed from the Settings tab, which registers
   `quotastation.exe --claude-statusline` as that command. Readings then arrive from terminal
   sessions only; the settings card says so when every running session is desktop-hosted.
 - The Diagnostics section shows recent refresh results and file-watcher health. Its Settings

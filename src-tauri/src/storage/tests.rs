@@ -196,6 +196,9 @@ fn session(
 ) -> SessionCost {
     SessionCost {
         session_id: session_id.to_string(),
+        provider: CODEX,
+        title: Some("Name the sessions".to_string()),
+        project: Some("QuotaStation".to_string()),
         session_started_at: started_at.to_string(),
         duration_ms: 900_000,
         computed_cost_usd: computed,
@@ -453,6 +456,24 @@ async fn a_total_kept_because_a_model_was_repriced_stays_kept_once_its_log_is_go
 }
 
 #[tokio::test]
+async fn a_repriced_total_whose_log_is_gone_before_the_first_parse_is_kept() {
+    let (storage, _database) = open_storage().await;
+    // Opus 5 was 2.0 when the total was stored and 1.5 when it was scaled across both.
+    store_unsplit_session(
+        &storage,
+        "repriced",
+        &[("claude-opus-5", 100, 1.2), ("claude-opus-5-5", 50, 0.8)],
+    )
+    .await;
+    store_session_day(&storage, &[("claude-opus-5", 100, 2.0), ("claude-opus-5-5", 50, 1.0)]).await;
+    storage
+        .save_session_costs(CODEX, &[], "2026-11-25T15:00:00Z")
+        .await
+        .expect("store a parse that no longer names the session");
+    assert_eq!(stored_session_cost(&storage, "repriced").await, 2.0);
+}
+
+#[tokio::test]
 async fn a_price_settled_under_an_earlier_cost_calculation_is_priced_again() {
     let (storage, _database) = open_storage().await;
     let history = |cost_usd: f64| HistorySnapshot {
@@ -587,17 +608,26 @@ async fn a_range_answers_with_the_sessions_that_started_in_its_local_days() {
     let started = "2026-08-20T09:00:00Z".parse::<jiff::Timestamp>().expect("an instant");
     let day = crate::clock::day_key(started.as_second()).expect("the wanted session's day");
 
-    let snapshot = storage.session_costs(Some(CODEX), &day, &day).await.expect("read the range");
+    let sessions = storage.session_costs(Some(CODEX), &day, &day).await.expect("read the range");
 
     assert_eq!(
-        snapshot.sessions.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(),
+        sessions.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(),
         ["unpriced", "wanted"]
     );
-    let wanted = &snapshot.sessions[1];
+    let wanted = &sessions[1];
     assert_eq!(wanted.usage.total, 3_400);
     assert_eq!(wanted.models, ["claude-opus-5", "claude-haiku-4-5"]);
     assert_eq!(wanted.duration_ms, 900_000);
-    assert_eq!((snapshot.reported_cost_usd, snapshot.computed_cost_usd), (2.0, 2.5));
+    assert_eq!(wanted.title.as_deref(), Some("Name the sessions"));
+
+    // A later parse that cannot name the session leaves it the name it had.
+    let unnamed = SessionCost { title: None, project: None, ..wanted.clone() };
+    storage
+        .save_session_costs(CODEX, &[unnamed], "2026-08-21T00:00:00Z")
+        .await
+        .expect("store the session again");
+    let sessions = storage.session_costs(None, &day, &day).await.expect("read the range");
+    assert_eq!(sessions[1].project.as_deref(), Some("QuotaStation"));
 }
 
 #[tokio::test]

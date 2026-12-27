@@ -1,13 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ArrowLeft, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logActivity } from "./activity";
 import { watchAppSettings } from "./appSettings";
+import { HistoryControls } from "./components/HistoryControls";
 import { ProviderSetup } from "./components/ProviderSetup";
 import { QuickPanel } from "./components/QuickPanel";
 import { QuotaSection, resetNoticeKey } from "./components/QuotaSection";
+import { SessionsPage } from "./components/SessionsPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { TaskbarWidget } from "./components/TaskbarWidget";
 import { UsageSummary } from "./components/UsageSummary";
@@ -33,6 +35,12 @@ const EMPTY_DIAGNOSTICS: DiagnosticsSnapshot = {
   buildCommit: "",
   buildKind: "",
 };
+
+const TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "sessions", label: "Sessions" },
+  { id: "settings", label: "Settings" },
+] as const;
 
 const CURRENT_WINDOW_LABEL = getCurrentWindow().label;
 /**
@@ -70,10 +78,7 @@ function Dashboard() {
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const [eventError, setEventError] = useState<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot>(EMPTY_DIAGNOSTICS);
-  // Settings is a page rather than an overlay: it is read and worked through — a source
-  // set up, then checked, then the restart history read — and a dialog over the dashboard
-  // both hides what it is being compared against and has nowhere to put a long list.
-  const [showSettings, setShowSettings] = useState(false);
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("overview");
 
   const loadDiagnostics = useCallback(async () => {
     try {
@@ -191,8 +196,6 @@ function Dashboard() {
     (provider) => provider.provider === "claude" && !provider.remoteUsageOnly,
   );
   const interfaceError = snapshotError ?? refreshError ?? eventError ?? diagnosticsError;
-  // The panel is behind a control now, so anything wrong inside it has to be visible from
-  // outside it; otherwise a failed acquisition path is only found by looking for it.
   // Every quota window on display right now, in the vocabulary the dismissed early-restart
   // notes are recorded in. Rewriting the record against these is what stops it growing:
   // a note for a window nobody is looking at any more can never be shown again either way.
@@ -200,6 +203,8 @@ function Dashboard() {
   const liveWindowKeys = workspace.providers.flatMap((provider) =>
     provider.limits.map((limit) => resetNoticeKey(provider.provider, limit.kind, limit.resetsAt)),
   );
+  // Diagnostics are behind a tab, so anything wrong there has to be visible on the tab;
+  // otherwise a failed acquisition path is only found by looking for it.
   const diagnosticsAttention =
     interfaceError !== null ||
     diagnostics.watcher.status !== "active" ||
@@ -207,48 +212,61 @@ function Dashboard() {
     diagnostics.sharedFolder.status === "failed";
 
   return (
-    <main className={`app-shell${showSettings ? " settings-open" : ""}`}>
+    <main className={`app-shell${tab === "settings" ? " settings-open" : ""}`}>
       <header className="app-header">
         {/* Each provider names itself on its own panel below, so the header does not list
             them a second time. */}
         <div className="identity">
-          <h1>{showSettings ? "Settings" : "QuotaStation"}</h1>
+          <h1>QuotaStation</h1>
+        </div>
+        <div className="view-tabs main-tabs" role="tablist" aria-label="Pages">
+          {TABS.map(({ id, label }) => (
+            <button
+              type="button"
+              key={id}
+              role="tab"
+              aria-selected={id === tab}
+              className={
+                id === tab ? "active" : id === "settings" && diagnosticsAttention ? "attention" : ""
+              }
+              onClick={() => {
+                logActivity(`${id} tab opened`);
+                setTab(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
         <div className="header-actions">
           <button type="button" onClick={() => void refresh()} disabled={refreshing}>
             <RefreshCw aria-hidden="true" className={refreshing ? "spinning" : ""} />
             {refreshing ? "Refreshing" : "Refresh"}
           </button>
-          {/* The settings page has no control of its own to come back from, so the one
-              that opened it is the one that closes it. Anything wrong inside it has to be
-              visible from out here, or a failed acquisition path is only found by looking
-              for it. */}
-          <button
-            type="button"
-            className={diagnosticsAttention && !showSettings ? "attention" : ""}
-            onClick={() => {
-              logActivity(showSettings ? "settings closed" : "settings opened");
-              setShowSettings((open) => !open);
-            }}
-          >
-            {showSettings ? (
-              <>
-                <ArrowLeft aria-hidden="true" /> Dashboard
-              </>
-            ) : (
-              <>
-                <SlidersHorizontal aria-hidden="true" /> Settings
-              </>
-            )}
-          </button>
         </div>
       </header>
-      {showSettings ? (
+      {tab === "settings" ? (
         <SettingsPage
           showClaude={showClaudeSettings}
           diagnostics={diagnostics}
           providers={workspace.providers}
           interfaceError={interfaceError}
+        />
+      ) : tab === "sessions" ? (
+        <SessionsPage
+          usage={usage}
+          controls={
+            <HistoryControls
+              kicker="Sessions"
+              providers={workspace.providers}
+              activeProvider={usage.provider}
+              onSelectProvider={selectProvider}
+              selection={usage.selection}
+              onSelectRange={selectRange}
+              loading={usage.loading}
+              error={usage.error}
+            />
+          }
         />
       ) : (
         <>
@@ -333,7 +351,6 @@ function Dashboard() {
               hours={usage.hours}
               previousRange={usage.previous}
               quotaHistory={usage.quotaHistory}
-              sessionCosts={usage.sessionCosts}
               selection={usage.selection}
               loading={usage.loading}
               error={usage.error}

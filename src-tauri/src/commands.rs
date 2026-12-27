@@ -1,17 +1,19 @@
 //! Everything the renderer can ask for.
 //!
-//! One narrow command per question, each returning normalized data: no file path, no raw
-//! session content and no credential crosses this boundary.
+//! One narrow command per question, each returning normalized data: no file path and no
+//! credential crosses this boundary. A session's own words cross it only for the session the
+//! user opened, and are kept nowhere.
 
 use crate::settings::AppSettings;
 
 use std::{path::PathBuf, sync::Arc};
 
 use crate::domain::{
-    DeviceDiagnostics, DiagnosticsSnapshot, QuotaHistorySnapshot, SessionCostSnapshot,
-    UsageHoursSnapshot, UsageRangeSnapshot, UsageWindowSnapshot, WorkspaceSnapshot,
+    DeviceDiagnostics, DiagnosticsSnapshot, QuotaHistorySnapshot, SessionCost, UsageHoursSnapshot,
+    UsageRangeSnapshot, UsageWindowSnapshot, WorkspaceSnapshot,
 };
 use crate::providers::{ProviderKind, claude::notifications, claude::statusline};
+use crate::session_log::{self, SessionLog};
 use tauri::{Emitter, Manager, State};
 
 use crate::{
@@ -193,17 +195,14 @@ pub(crate) async fn get_quota_history(
     result.map_err(|error| error.to_string())
 }
 
-/// Every session comparison recorded inside a range, for one provider or all of them.
-///
-/// Only Claude Code writes a cost of its own, so another provider answers with an empty
-/// range rather than an error: nothing is wrong, there is simply nothing to compare.
+/// Every session that started inside a range, for one provider or all of them.
 #[tauri::command]
 pub(crate) async fn get_session_costs(
     provider: Option<ProviderKind>,
     start_date: String,
     end_date: String,
     state: State<'_, Arc<AppState>>,
-) -> Result<SessionCostSnapshot, String> {
+) -> Result<Vec<SessionCost>, String> {
     let result = state.storage.session_costs(provider, &start_date, &end_date).await;
     log_query(
         &format!(
@@ -211,9 +210,38 @@ pub(crate) async fn get_session_costs(
             provider.map_or("every provider", |kind| kind.key())
         ),
         &result,
-        |snapshot| format!("{} session(s)", snapshot.sessions.len()),
+        |sessions| format!("{} session(s)", sessions.len()),
     );
     result.map_err(|error| error.to_string())
+}
+
+/// A page of one session's conversation, or nothing once its client has deleted the log.
+#[tauri::command]
+pub(crate) async fn get_session_log(
+    provider: ProviderKind,
+    session_id: String,
+    start: usize,
+    count: usize,
+) -> Result<Option<SessionLog>, String> {
+    let result = session_log::read(provider, session_id, start, count).await;
+    // Counts alone: what a session says stays out of the log.
+    log_query(&format!("one {} session's log", provider.key()), &result, |log| {
+        log.as_ref().map_or_else(
+            || "no longer on this computer".to_string(),
+            |log| format!("{} turn(s) of {}", log.turns.len(), log.total_turns),
+        )
+    });
+    result.map_err(|error| error.to_string())
+}
+
+/// One entry of that conversation with nothing left out.
+#[tauri::command]
+pub(crate) async fn get_session_entry(
+    provider: ProviderKind,
+    session_id: String,
+    id: usize,
+) -> Result<session_log::Entry, String> {
+    session_log::read_entry(provider, session_id, id).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]

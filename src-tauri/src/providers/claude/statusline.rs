@@ -25,11 +25,13 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthStr;
 
 use crate::domain::{
     CRITICAL_PERCENT, Freshness, LimitKind, LimitWindow, MAX_USED_PERCENT, PaceLevel, QuotaLevel,
     WARNING_PERCENT, WindowSource, pace_level,
 };
+use crate::git::{ReleaseReminder, ReleaseStatus};
 use crate::providers::ProviderKind;
 use crate::settings::{
     ColourMode, ProviderLabelStyle, QuotaFormat, STATUS_LINE_ROWS, SeparatorStyle,
@@ -37,7 +39,7 @@ use crate::settings::{
 };
 use crate::summary::{QuotaSummary, QuotaWindow};
 
-use super::{FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, claude_home};
+use super::{FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, claude_home, timing::RequestTiming};
 
 /// The argument that turns this executable into the status-line command. It is deliberately
 /// specific: a stray argument must never be mistaken for a request to write to stdout
@@ -72,6 +74,8 @@ struct StatusLineInput {
     session_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     session_name: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    transcript_path: Option<PathBuf>,
     #[serde(default, deserialize_with = "lenient")]
     workspace: Option<Workspace>,
     #[serde(default, deserialize_with = "lenient")]
@@ -227,23 +231,36 @@ pub fn read_windows() -> Result<Vec<LimitWindow>> {
     windows_from(&reading, crate::clock::now().as_second())
 }
 
-/// The bridge is a separate process that dates a reading by the system clock and the tick
-/// count both. While the two agree on its age, the reading is moved onto the trusted time by
-/// that age; when they do not, the system clock moved or Windows restarted since it was
-/// written, and it is set aside until the bridge writes the next one. A reading of an
-/// earlier format carries no tick count and is set aside the same way.
+/// The stored reading moved onto the trusted time by its age, or `None` while that age is
+/// unknown, which lasts until the bridge writes the next one.
 fn load_reading() -> Result<Option<Reading>> {
     let Some(reading) = load_raw_reading()? else { return Ok(None) };
-    if reading.format_version < READING_FORMAT_VERSION {
+    let system_ms = jiff::Timestamp::now().as_millisecond();
+    let Some(age_ms) = age_of(&reading, system_ms, crate::clock::monotonic_ms()) else {
         return Ok(None);
-    }
-    let age_by_clock_ms = jiff::Timestamp::now().as_millisecond() - reading.observed_at * 1_000;
-    let age_by_ticks_ms = crate::clock::monotonic_ms() - reading.observed_tick_ms;
-    if (age_by_clock_ms - age_by_ticks_ms).abs() > crate::clock::MOVE_TOLERANCE_MS {
-        return Ok(None);
-    }
-    let observed_at = (crate::clock::now().as_millisecond() - age_by_ticks_ms).div_euclid(1_000);
+    };
+    let observed_at = (crate::clock::now().as_millisecond() - age_ms).div_euclid(1_000);
     Ok(Some(Reading { observed_at, ..reading }))
+}
+
+/// How long ago a reading was observed, in milliseconds, or `None` when the system clock
+/// moved since.
+///
+/// The bridge is a separate process that dates a reading by the system clock and the tick
+/// count both, and the tick count gives the age while the two agree. The tick count starts
+/// again with Windows, so a reading from before that start is aged by the system clock
+/// alone: one whose tick count is above the current one, or that is older than Windows has
+/// been running. So is a version 1 reading, which carries no tick count.
+fn age_of(reading: &Reading, system_ms: i64, tick_ms: i64) -> Option<i64> {
+    let by_clock_ms = system_ms - reading.observed_at * 1_000;
+    let by_ticks_ms = tick_ms - reading.observed_tick_ms;
+    let has_ticks = reading.format_version >= 2;
+    if has_ticks && (by_clock_ms - by_ticks_ms).abs() <= crate::clock::MOVE_TOLERANCE_MS {
+        return Some(by_ticks_ms);
+    }
+    let clock_only = !has_ticks || by_ticks_ms < 0 || by_clock_ms > tick_ms;
+    // A reading dated ahead of the system clock means the clock was set back.
+    (clock_only && by_clock_ms >= -crate::clock::MOVE_TOLERANCE_MS).then_some(by_clock_ms)
 }
 
 /// When the bridge last recorded a reading, for the interface to explain how current the
@@ -484,6 +501,13 @@ fn view_of<'a>(
     let operation =
         repository.as_deref().filter(|_| wants("gitOperation")).and_then(crate::git::operation);
     let stash = repository.as_deref().filter(|_| wants("stash")).and_then(crate::git::stash_count);
+    let release =
+        repository.as_deref().filter(|_| wants("release")).and_then(crate::git::release_status);
+    // The log is read only for a line that shows what it says.
+    let timing = input
+        .and_then(|input| input.transcript_path.as_deref())
+        .filter(|_| wants("tokenSpeed") || wants("firstToken"))
+        .and_then(super::timing::latest);
     let labels = settings.status_line_provider_labels;
     let today = summary.as_ref().and_then(today_totals);
     let week = summary.as_ref().and_then(week_totals);
@@ -502,12 +526,14 @@ fn view_of<'a>(
         operation,
         stash,
         head: git.head,
+        release,
         large_context: input.and_then(|input| input.exceeds_200k_tokens).unwrap_or(false),
         lines_changed: cost.and_then(|cost| {
             Some((cost.total_lines_added?, cost.total_lines_removed.unwrap_or(0)))
         }),
         duration_ms: cost
             .and_then(|cost| Some((cost.total_duration_ms?, cost.total_api_duration_ms))),
+        timing,
         week,
         last_reset,
         reset_credits,
@@ -552,8 +578,19 @@ fn view_of<'a>(
         today,
         quotas: quota_segments(windows_from_payload(limits), summary, labels),
         layout,
+        width: terminal_width(),
         now,
     }
+}
+
+/// The columns Claude Code keeps to itself, two on each side of the status line.
+const RESERVED_COLUMNS: usize = 4;
+
+/// How much of a row the line may fill. Claude Code states the terminal's width in
+/// `COLUMNS` each time it runs the command, whose own output is not a terminal to ask.
+fn terminal_width() -> Option<usize> {
+    let columns: usize = env::var("COLUMNS").ok()?.parse().ok()?;
+    columns.checked_sub(RESERVED_COLUMNS).filter(|width| *width > 0)
 }
 
 /// The last seven days' tokens across every provider, and their cost where priced.
@@ -638,6 +675,22 @@ fn tag_text(describe: &str) -> String {
     }
 }
 
+/// The unreleased work in a repository, or the version waiting to be shipped. Nothing in a
+/// repository with no version tag, or one with nothing since it.
+fn release_text(release: &ReleaseStatus, within: &str, in_colour: bool) -> Option<String> {
+    if let Some(version) = &release.prepared {
+        return Some(format!("v{version} prepared"));
+    }
+    let lines = release.review_lines.filter(|_| release.commits > 0)?;
+    let text = format!("unreleased {}{within}{} lines", release.commits, tokens_short(lines));
+    let colour = match release.reminder {
+        ReleaseReminder::Soon if in_colour => YELLOW,
+        ReleaseReminder::Now if in_colour => RED,
+        _ => return Some(text),
+    };
+    Some(format!("{colour}{text}{RESET}"))
+}
+
 /// Today's tokens across every provider, and their cost where any provider priced them.
 fn today_totals(summary: &QuotaSummary) -> Option<(u64, Option<f64>)> {
     let tokens: u64 = summary.providers.iter().map(|provider| provider.today_tokens).sum();
@@ -675,11 +728,14 @@ struct StatusLineView<'a> {
     operation: Option<String>,
     stash: Option<usize>,
     head: Option<crate::git::HeadCommit>,
+    release: Option<ReleaseStatus>,
     large_context: bool,
     /// Lines this session added and removed.
     lines_changed: Option<(u64, u64)>,
     /// The session's wall-clock time and the part of it spent on the API, in milliseconds.
     duration_ms: Option<(u64, Option<u64>)>,
+    /// How fast the last reply that can be timed came back.
+    timing: Option<RequestTiming>,
     /// The last seven days' tokens across every provider, and their cost when known.
     week: Option<(u64, Option<f64>)>,
     last_reset: Option<ResetNote>,
@@ -691,6 +747,9 @@ struct StatusLineView<'a> {
     /// One entry per provider that has something to report.
     quotas: Vec<QuotaSegment>,
     layout: StatusLineLayout,
+    /// The columns a line may fill before Claude Code cuts it off, or `None` when nothing
+    /// says how wide the terminal is.
+    width: Option<usize>,
     now: i64,
 }
 
@@ -849,10 +908,11 @@ fn separators(style: SeparatorStyle) -> (&'static str, &'static str) {
 fn group(id: &str) -> &str {
     match id {
         "model" | "mode" | "agent" | "outputStyle" | "vimMode" => "model",
-        "directory" | "branch" | "gitOperation" | "stash" | "lastCommit" | "tag"
+        "directory" | "branch" | "gitOperation" | "stash" | "lastCommit" | "tag" | "release"
         | "pullRequest" => "project",
         "context" | "largeContext" | "cache" => "request",
         "linesChanged" | "duration" => "work",
+        "tokenSpeed" | "firstToken" => "speed",
         "today" | "week" => "usage",
         "lastReset" | "resetCredits" => "resets",
         // The session's name and cost, the client's version, how old the quota is, and each
@@ -964,6 +1024,9 @@ fn status_line(view: &StatusLineView) -> String {
                 .as_ref()
                 .map(|head| format!("commit {}", ago(view.now - head.committed_at))),
             "tag" => view.head.as_ref().and_then(|head| head.describe.as_deref()).map(tag_text),
+            "release" => view.release.as_ref().and_then(|release| {
+                release_text(release, within, layout.colour == ColourMode::Full)
+            }),
             "largeContext" => view.large_context.then(|| {
                 if layout.colour == ColourMode::Full {
                     format!("{RED}ctx >200k{RESET}")
@@ -977,6 +1040,12 @@ fn status_line(view: &StatusLineView) -> String {
             "duration" => view.duration_ms.map(|(total, api)| match api {
                 Some(api) => format!("{} (api {})", elapsed(total), elapsed(api)),
                 None => elapsed(total),
+            }),
+            "tokenSpeed" => {
+                view.timing.map(|timing| format!("\u{2248}{:.0} tok/s", timing.tokens_per_second))
+            }
+            "firstToken" => view.timing.map(|timing| {
+                format!("first \u{2248}{:.1}s", timing.first_token_ms as f64 / 1_000.0)
             }),
             "week" => view.week.map(|(tokens, cost)| match cost {
                 Some(cost) => format!("week {} ${cost:.2}", tokens_short(tokens)),
@@ -1024,7 +1093,14 @@ fn status_line(view: &StatusLineView) -> String {
         {
             let Some(text) = text(&segment.id) else { continue };
             if let Some(previous) = previous {
-                line.push_str(if previous == group(&segment.id) { within } else { between });
+                let separator = if previous == group(&segment.id) { within } else { between };
+                // Claude Code cuts a line that is too long, so a row too long for the
+                // terminal goes on below instead.
+                if view.width.is_some_and(|width| columns(&[&line, separator, &text]) > width) {
+                    lines.push(std::mem::take(&mut line));
+                } else {
+                    line.push_str(separator);
+                }
             }
             line.push_str(&text);
             previous = Some(group(&segment.id));
@@ -1039,6 +1115,19 @@ fn status_line(view: &StatusLineView) -> String {
         return "QuotaStation".to_string();
     }
     lines.join("\n")
+}
+
+/// The terminal columns some text takes, its colour codes taking none.
+fn columns(parts: &[&str]) -> usize {
+    parts
+        .iter()
+        .flat_map(|part| part.split('\u{1b}').enumerate())
+        // Everything after an escape starts with the rest of its colour code.
+        .map(|(index, piece)| match piece.split_once('m') {
+            Some((_, text)) if index > 0 => text.width(),
+            _ => piece.width(),
+        })
+        .sum()
 }
 
 /// The quota windows this very payload reported, which are always newer than anything on
@@ -1171,9 +1260,11 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
             committed_at: now - 3 * 3_600,
             describe: Some("v1.4.0-6-g1a2b3c4".to_string()),
         }),
+        release: Some(ReleaseStatus::unreleased(22, 3_400, ReleaseReminder::Soon)),
         large_context: true,
         lines_changed: Some((156, 23)),
         duration_ms: Some((45 * 60_000, Some(18 * 60_000))),
+        timing: Some(RequestTiming { first_token_ms: 1_200, tokens_per_second: 134.0 }),
         week: Some((85_000_000, Some(120.5))),
         last_reset: Some(ResetNote {
             provider: provider_label(ProviderKind::Codex, labels),
@@ -1186,6 +1277,7 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
         today: Some((12_400_000, Some(18.25))),
         quotas: samples.collect(),
         layout: layout.normalized(),
+        width: None,
         now,
     })
 }
@@ -1388,6 +1480,40 @@ mod tests {
         assert!(windows_from(&old, now).expect("old reading is ignored").is_empty());
     }
 
+    const HOUR_MS: i64 = 3_600_000;
+
+    /// The age of a reading observed at `now` after ten hours of uptime, looked at later.
+    fn age_after(clock_ms: i64, tick_ms: i64) -> Option<i64> {
+        let now = 1_800_000_000;
+        let stored = Reading { observed_tick_ms: 10 * HOUR_MS, ..reading(now) };
+        age_of(&stored, now * 1_000 + clock_ms, tick_ms)
+    }
+
+    #[test]
+    fn a_reading_survives_a_windows_restart() {
+        assert_eq!(age_after(HOUR_MS, HOUR_MS / 2), Some(HOUR_MS), "just restarted");
+        assert_eq!(
+            age_after(20 * HOUR_MS, 12 * HOUR_MS),
+            Some(20 * HOUR_MS),
+            "running longer than before the restart"
+        );
+    }
+
+    #[test]
+    fn a_reading_from_before_a_clock_change_is_set_aside() {
+        assert_eq!(age_after(HOUR_MS, 11 * HOUR_MS), Some(HOUR_MS), "the clock kept pace");
+        assert_eq!(age_after(3 * HOUR_MS, 11 * HOUR_MS), None, "set forward");
+        assert_eq!(age_after(-HOUR_MS, 11 * HOUR_MS), None, "set back");
+        assert_eq!(age_after(-HOUR_MS, HOUR_MS), None, "set back across a restart");
+    }
+
+    #[test]
+    fn a_version_1_reading_is_aged_by_the_system_clock() {
+        let now = 1_800_000_000;
+        let stored = Reading { format_version: 0, ..reading(now) };
+        assert_eq!(age_of(&stored, now * 1_000 + HOUR_MS, 11 * HOUR_MS), Some(HOUR_MS));
+    }
+
     #[test]
     fn usage_past_the_limit_in_low_priority_mode_is_kept_as_reported() {
         let now = 1_800_000_000;
@@ -1442,9 +1568,11 @@ mod tests {
             operation: None,
             stash: None,
             head: None,
+            release: None,
             large_context: false,
             lines_changed: None,
             duration_ms: None,
+            timing: None,
             week: None,
             last_reset: None,
             reset_credits: Vec::new(),
@@ -1452,6 +1580,7 @@ mod tests {
             today: None,
             quotas,
             layout: StatusLineLayout::default(),
+            width: None,
             now: NOW,
         }
     }
@@ -1521,6 +1650,23 @@ mod tests {
              ctx 19% (189.3k/1.0M) | $0.12\n\
              CLD 5h 24% (4h02m) · 7d 41% (5d) | CDX 5h 62% (2h10m)"
         );
+    }
+
+    #[test]
+    fn a_row_too_long_for_the_terminal_goes_on_below_instead_of_being_cut() {
+        let mut session = view(Some("Opus"), two_providers());
+        session.directory = Some("\u{9879}\u{76ee}".to_string());
+        session.branch = Some("dev".to_string());
+        session.width = Some(29);
+        assert_eq!(
+            plain(&status_line(&session)),
+            "Opus | \u{9879}\u{76ee} \u{b7} dev\n\
+             CLD 5h 24% (4h02m) \u{b7} 7d 41% (5d)\n\
+             CDX 5h 62% (2h10m)"
+        );
+        // Four columns of Chinese text, so this one no longer fits on the first row.
+        session.width = Some(16);
+        assert!(plain(&status_line(&session)).starts_with("Opus | \u{9879}\u{76ee}\ndev\n"));
     }
 
     #[test]
@@ -1720,16 +1866,26 @@ mod tests {
         session.large_context = true;
         session.lines_changed = Some((156, 23));
         session.duration_ms = Some((45 * 60_000, Some(125_000)));
+        session.timing = Some(RequestTiming { first_token_ms: 1_240, tokens_per_second: 133.6 });
         let default = plain(&status_line(&session));
         assert_eq!(default, "Opus", "nothing new appears until it is switched on");
 
         enable(
             &mut session,
-            &["sessionName", "outputStyle", "largeContext", "linesChanged", "duration"],
+            &[
+                "sessionName",
+                "outputStyle",
+                "largeContext",
+                "linesChanged",
+                "duration",
+                "tokenSpeed",
+                "firstToken",
+            ],
         );
         assert_eq!(
             plain(&status_line(&session)),
-            "Opus | refactor-auth\nctx >200k | +156 \u{2212}23 \u{b7} 45m (api 2m)",
+            "Opus | refactor-auth\nctx >200k | +156 \u{2212}23 \u{b7} 45m (api 2m) | \
+             \u{2248}134 tok/s \u{b7} first \u{2248}1.2s",
             "the default output style says nothing and is left out"
         );
     }
@@ -1759,6 +1915,40 @@ mod tests {
             "commit 3h ago \u{b7} v1.1.0+6\n\
              week 85M $120.50 | CDX 5h reset early 2h ago \u{b7} CDX credits 2 | quota read 4m ago"
         );
+    }
+
+    #[test]
+    fn unreleased_work_is_coloured_once_a_release_is_due() {
+        let drawn = |release: ReleaseStatus, colour: ColourMode| {
+            let mut session = view(None, Vec::new());
+            enable(&mut session, &["release"]);
+            session.layout.colour = colour;
+            session.release = Some(release);
+            status_line(&session)
+        };
+        let unreleased = ReleaseStatus::unreleased;
+        let small = unreleased(6, 420, ReleaseReminder::None);
+        let soon = unreleased(22, 3_400, ReleaseReminder::Soon);
+        let now = unreleased(41, 7_900, ReleaseReminder::Now);
+        assert_eq!(drawn(small, ColourMode::Full), "unreleased 6 \u{b7} 420 lines");
+        assert_eq!(
+            drawn(soon.clone(), ColourMode::Full),
+            format!("{YELLOW}unreleased 22 \u{b7} 3.4k lines{RESET}")
+        );
+        assert_eq!(
+            drawn(now, ColourMode::Full),
+            format!("{RED}unreleased 41 \u{b7} 7.9k lines{RESET}")
+        );
+        for colour in [ColourMode::QuotaOnly, ColourMode::None] {
+            assert_eq!(drawn(soon.clone(), colour), "unreleased 22 \u{b7} 3.4k lines");
+        }
+        let prepared = ReleaseStatus { prepared: Some("1.5.0".to_string()), ..soon.clone() };
+        assert_eq!(drawn(prepared, ColourMode::Full), "v1.5.0 prepared");
+        // A line with nothing to say still names the application.
+        let nothing_new = ReleaseStatus { commits: 0, ..soon.clone() };
+        assert_eq!(drawn(nothing_new, ColourMode::Full), "QuotaStation");
+        let no_tag = ReleaseStatus { review_lines: None, ..soon };
+        assert_eq!(drawn(no_tag, ColourMode::Full), "QuotaStation");
     }
 
     #[test]

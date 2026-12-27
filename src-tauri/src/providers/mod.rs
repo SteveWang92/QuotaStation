@@ -12,6 +12,7 @@ use std::{
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::session_log::{LogBuilder, SessionTiming};
 use crate::{
     domain::{HistorySnapshot, LiveSnapshot, SessionCost, WindowSource},
     resets::WindowObservation,
@@ -363,6 +364,23 @@ pub fn usage_files(kind: ProviderKind) -> Result<Vec<PathBuf>> {
         collect_usage_files(&root, &mut files)?;
     }
     Ok(files)
+}
+
+/// One session's log as a conversation, and how fast its replies came.
+pub fn read_session_log(
+    kind: ProviderKind,
+    lines: impl Iterator<Item = String>,
+    log: &mut LogBuilder,
+) -> SessionTiming {
+    match kind {
+        ProviderKind::Codex => codex::conversation::read(lines, log),
+        ProviderKind::Claude => claude::conversation::read(lines, log),
+    }
+}
+
+/// The last name in a folder's path, which is as much of it as is kept.
+fn folder_name(path: &str) -> Option<String> {
+    path.rsplit(['/', '\\']).find(|name| !name.is_empty()).map(str::to_string)
 }
 
 fn collect_usage_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {

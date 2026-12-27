@@ -1,3 +1,4 @@
+pub mod conversation;
 mod cost;
 mod history;
 pub mod notifications;
@@ -6,6 +7,7 @@ mod reading_history;
 mod session;
 mod sessions;
 pub mod statusline;
+mod timing;
 
 use std::{env, path::PathBuf};
 

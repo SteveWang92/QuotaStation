@@ -61,6 +61,9 @@ is open, so it also keeps a short record of the windows it was handed — the fi
 reading of each window's run, for 35 days — which is what recovers restarts that happened
 while QuotaStation was closed.
 
+When the line shows output speed or time to first token, the command also reads the end of the
+session's log for the timestamps both are estimated from.
+
 The status-line setting belongs to Claude Code, so QuotaStation changes it only after explicit
 confirmation. It will not replace a status line owned by another command, and removing the
 integration deletes only the entry QuotaStation added.
@@ -105,7 +108,8 @@ did, and the rest are the ones that catalog could not price. When none do, a mod
 repriced since and the row keeps its total for good. When the session's log is gone before
 either, the same test is made once against this machine's day rows: a model whose tokens are
 the whole of its day row on a day the session spans takes that row's settled cost, which
-gives what its other models cost too. Each row states which of these its model costs are —
+gives what its other models cost too. The session is split only when some of those others add
+up to its total, so a repriced total is not taken for one that missed a model. Each row states which of these its model costs are —
 a real split, a total still scaled across its models, or a total kept — in `split_kind`.
 
 Every session the parsers read is stored on its own as well as in the day it belongs to:
@@ -118,8 +122,13 @@ partway through its life and Codex records none, so a session without one carrie
 catalog's estimate alone. A session whose entries already carry a cost of their own is
 marked as no longer independently priced, because the parser then reports the client's
 number back rather than a second opinion. The client's record also says how much of the
-session was spent waiting on the provider and how much code it changed, which the sessions
-view lists beside the costs.
+session was spent waiting on the provider and how much code it changed, which the Sessions
+tab shows beside the costs.
+
+A session's conversation is a separate read. `session_log.rs` finds the client's log by
+session id when a session is opened, each provider's `conversation.rs` turns its records into
+one shared shape, and the page of turns asked for goes to the window. Nothing on that path
+writes to the database, the activity log, or the shared folder.
 
 See [Third-party notices](../THIRD_PARTY_NOTICES.md) for revisions, licenses, and local changes.
 
@@ -138,9 +147,10 @@ the Windows taskbar rather than the application's own preference.
 
 SQLite stores processed usage totals, quota readings, reset history, refresh results, and the
 source information needed by diagnostics. It never stores credentials, prompts, source code,
-raw session records, or complete provider paths. The one identifier it keeps is the client's
-own session id on a stored cost comparison, which is what lets a growing session correct its
-own row; it stays in the local database and is not part of the shared-folder export.
+raw session records, or complete provider paths. A session's row carries the client's own
+session id, which is what lets a growing session correct it, and the client's title and the
+last name of the session's folder, which are what a reader knows it by. All three stay in the
+local database and are not part of the shared-folder export.
 
 | Data | Retention |
 | --- | --- |
@@ -242,8 +252,10 @@ details. See [Multi-machine usage](multi-machine.md) for the file contents and s
 - Provider access is read-only.
 - Credentials stay in the provider client or operating-system credential store.
 - Prompts, source code, raw sessions, account details, and complete paths are not collected.
-- A session identifier is stored only so a session's row can be corrected as it grows, and
-  it is never exported or shared.
+  The Sessions tab shows a session's conversation from the client's own log while it is open
+  and keeps none of it.
+- A session's identifier, title and folder name are stored in the local database only, and
+  are never logged, exported or shared.
 - Diagnostic export is an explicit user action and omits account and machine identifiers.
 - The activity log records what the application did — reads, publications, queries, window
   and settings changes, renderer failures — but no session content, credential, or provider
@@ -286,8 +298,12 @@ step with the tick count has moved:
   holds too, which is why the panel says so rather than going quietly stale.
 - The status-line bridge is a separate process, and dates each reading by the system clock
   and the tick count both. A reading whose two ages agree is moved onto the core's time by
-  that age; one whose ages differ straddles a clock move or a restart of Windows and is set
-  aside until the bridge writes the next.
+  that age. The tick count starts again with Windows, so a reading whose tick count is above
+  the current one, or that is older than Windows has been running, was made before a restart
+  and is moved by its age on the system clock alone, as is a version 1 reading, which has no
+  tick count. Any other reading whose ages differ straddles a clock move and is set aside
+  until the bridge writes the next. A clock set forward by more than Windows had been running
+  when the reading was made looks the same as a restart, and only makes the reading look older.
 
 Each move and its settlement is stored in `clock_events` with the trusted time and how far the
 system clock sat from it, so a stretch of uncertain time can be found later.

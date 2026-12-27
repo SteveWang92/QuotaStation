@@ -18,7 +18,7 @@ import type {
   ProviderKey,
   ProviderSnapshot,
   QuotaHistorySnapshot,
-  SessionCostSnapshot,
+  SessionCost,
   UsageHoursSnapshot,
   UsageRangeSnapshot,
   UsageWindowSnapshot,
@@ -132,7 +132,7 @@ interface RangeRequest {
 }
 
 /** Everything the history section draws, which is always one range read and nothing else. */
-interface UsageRangeState extends RangeRequest {
+export interface UsageRangeState extends RangeRequest {
   range: UsageRangeSnapshot;
   // The comparison and the quota history are read for the same slice as the totals, so a
   // figure and the change beside it always describe the same two periods.
@@ -141,9 +141,9 @@ interface UsageRangeState extends RangeRequest {
   // is what puts the charts back on the daily axis.
   hours: UsageHoursSnapshot | null;
   quotaHistory: QuotaHistorySnapshot | null;
-  // Session comparisons are placed by the day a session started, so they are read for the
-  // same range as everything else and need no hourly counterpart.
-  sessionCosts: SessionCostSnapshot | null;
+  // Sessions are placed by the day they started, so they are read for the same range as
+  // everything else and need no hourly counterpart.
+  sessions: SessionCost[];
   loading: boolean;
   error: string | null;
 }
@@ -155,7 +155,7 @@ type UsageRangeAction =
       selection: DateRangeSelection;
       usage: RangeRead;
       quotaHistory: QuotaHistorySnapshot | null;
-      sessionCosts: SessionCostSnapshot | null;
+      sessions: SessionCost[];
     }
   | { type: "failed"; message: string };
 
@@ -167,7 +167,7 @@ const INITIAL_STATE: UsageRangeState = {
   previous: null,
   hours: null,
   quotaHistory: null,
-  sessionCosts: null,
+  sessions: [],
   loading: false,
   error: null,
 };
@@ -191,7 +191,7 @@ function reduce(state: UsageRangeState, action: UsageRangeAction): UsageRangeSta
         previous: action.usage.previous,
         hours: action.usage.hours,
         quotaHistory: action.quotaHistory,
-        sessionCosts: action.sessionCosts,
+        sessions: action.sessions,
         loading: false,
         error: null,
       };
@@ -241,7 +241,7 @@ export function useUsageRange() {
       const earlier = selection.preset === "all" ? null : previousPeriod(selection);
       const window = hourBounds(selection);
       const earlierWindow = earlier === null ? null : hourBounds(earlier);
-      const [usage, quotaHistory, sessionCosts] = await Promise.all([
+      const [usage, quotaHistory, sessions] = await Promise.all([
         window !== null && earlierWindow !== null
           ? readRollingWindow(provider, device, window, earlierWindow)
           : readCalendarRange(provider, device, selection, earlier),
@@ -256,14 +256,14 @@ export function useUsageRange() {
               startDate: selection.startDate,
               endDate: selection.endDate,
             }),
-        invoke<SessionCostSnapshot>("get_session_costs", {
+        invoke<SessionCost[]>("get_session_costs", {
           provider,
           startDate: selection.startDate,
           endDate: selection.endDate,
         }),
       ]);
       if (id === readId.current) {
-        dispatch({ type: "loaded", selection, usage, quotaHistory, sessionCosts });
+        dispatch({ type: "loaded", selection, usage, quotaHistory, sessions });
       }
     } catch (error) {
       if (id === readId.current) dispatch({ type: "failed", message: errorMessage(error) });

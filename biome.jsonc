@@ -51,6 +51,12 @@
         "noImportantStyles": "off"
       },
       "correctness": {
+        // An effect can have to run again for a value it does not itself read: an open
+        // session's log is read again once the session has used more tokens.
+        "useExhaustiveDependencies": {
+          "level": "error",
+          "options": { "reportUnnecessaryDependencies": false }
+        },
         // Reports a consistent three-row template as inconsistent whenever the strings
         // share a line: the same declaration split across lines passes. Biome 2.5.9.
         "noInvalidGridAreas": "off"

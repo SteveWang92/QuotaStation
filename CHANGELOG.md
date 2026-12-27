@@ -7,6 +7,26 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-28
+
+### Added
+
+- The Claude Code status line can show how much unreleased work a repository carries.
+- The Claude Code status line can show estimated output speed and time to first token.
+- Sessions show their name and project, and can be searched, filtered and sorted.
+- Opening a session shows its usage, conversation, tool calls, output speed and first-token time.
+
+### Changed
+
+- The main window is organised into Overview, Sessions and Settings tabs.
+
+### Fixed
+
+- A status line wider than the terminal continues on the next line.
+- Chart tooltips widen to show full model names.
+- Claude quota stays available after Windows restarts or QuotaStation is upgraded.
+- Upgrading keeps an old session's cost when its log is gone and a model was repriced.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added
@@ -331,7 +351,8 @@ anything leaving the computer.
 - Provider integrations are read-only, and the application makes no outbound network
   requests of its own.
 
-[Unreleased]: https://github.com/SteveWang92/QuotaStation/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/SteveWang92/QuotaStation/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.0...v1.5.1

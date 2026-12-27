@@ -6,12 +6,12 @@
 //! running in, and neither ever leaves the machine.
 //!
 //! The branch is read straight from `.git/HEAD` because one file read costs nothing, and so
-//! are the stash and an operation left in progress. The two counts cannot be had that
-//! cheaply — they need the index compared against the working tree and the commit graph
-//! walked — so they come from `git` itself, as do the last commit's time and its distance
-//! from the newest tag. A short-lived cache keeps the client from paying for a process on
-//! every render of a streaming turn, and each process runs only when the line shows what it
-//! answers.
+//! are the stash, an operation left in progress and the release status. The two counts
+//! cannot be had that cheaply — they need the index compared against the working tree and
+//! the commit graph walked — so they come from `git` itself, as do the last commit's time
+//! and its distance from the newest tag. A short-lived cache keeps the client from paying
+//! for a process on every render of a streaming turn, and each process runs only when the
+//! line shows what it answers.
 
 use std::{
     io::Read,
@@ -140,6 +140,53 @@ pub fn stash_count(root: &Path) -> Option<usize> {
     let log =
         std::fs::read_to_string(common_dir(&admin_dir(root)?).join("logs/refs/stash")).ok()?;
     Some(log.lines().filter(|line| !line.is_empty()).count())
+}
+
+/// The layout of the release status file this build reads.
+const RELEASE_STATUS_FORMAT_VERSION: u32 = 1;
+
+/// How much unreleased work the repository carries, as the `changedeck` release CLI last
+/// measured it. The CLI owns the figures and the thresholds; they are only shown here.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseStatus {
+    pub format_version: u32,
+    /// Commits since the newest version tag.
+    pub commits: u64,
+    /// Lines to review since that tag, unset in a repository with no version tag.
+    pub review_lines: Option<u64>,
+    pub reminder: ReleaseReminder,
+    /// The version prepared but not shipped yet.
+    pub prepared: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseReminder {
+    None,
+    Soon,
+    Now,
+}
+
+impl ReleaseStatus {
+    /// Work since the newest tag with nothing prepared, for the settings preview and tests.
+    pub fn unreleased(commits: u64, review_lines: u64, reminder: ReleaseReminder) -> Self {
+        Self {
+            format_version: RELEASE_STATUS_FORMAT_VERSION,
+            commits,
+            review_lines: Some(review_lines),
+            reminder,
+            prepared: None,
+        }
+    }
+}
+
+/// What `changedeck` left in the directory every worktree shares, or nothing when it left
+/// no file or one this build cannot read.
+pub fn release_status(root: &Path) -> Option<ReleaseStatus> {
+    let path = common_dir(&admin_dir(root)?).join("changedeck-status.json");
+    let status: ReleaseStatus = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    (status.format_version == RELEASE_STATUS_FORMAT_VERSION).then_some(status)
 }
 
 /// A rebase, merge, cherry-pick, revert or bisect left in progress, named the way `git`'s
@@ -399,6 +446,39 @@ mod tests {
         std::fs::create_dir_all(root.join(".git/logs/refs")).unwrap();
         std::fs::write(root.join(".git/logs/refs/stash"), "a b\nc d\n").unwrap();
         assert_eq!(stash_count(&root), Some(2));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_release_status_is_read_from_a_checkout_and_its_worktrees() {
+        let root = std::env::temp_dir().join(format!(
+            "quotastation-git-release-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        let worktree = root.join("worktree");
+        let admin = root.join(".git/worktrees/worktree");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+        std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        assert_eq!(release_status(&root), None, "no file");
+
+        let file = root.join(".git/changedeck-status.json");
+        let content = r#"{ "formatVersion": 1, "latestTag": "v1.4.0", "commits": 22,
+            "reviewLines": 3400, "reminder": "soon", "prepared": null }"#;
+        std::fs::write(&file, content).unwrap();
+        let status = release_status(&root).expect("a readable file");
+        assert_eq!((status.commits, status.review_lines), (22, Some(3_400)));
+        assert_eq!((status.reminder, status.prepared.as_deref()), (ReleaseReminder::Soon, None));
+        assert_eq!(release_status(&worktree), Some(status));
+
+        std::fs::write(&file, content.replace("\"formatVersion\": 1", "\"formatVersion\": 2"))
+            .unwrap();
+        assert_eq!(release_status(&root), None, "an unknown format");
+        std::fs::write(&file, "{ \"formatVersion\": 1").unwrap();
+        assert_eq!(release_status(&root), None, "malformed");
 
         std::fs::remove_dir_all(root).unwrap();
     }

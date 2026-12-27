@@ -1,3 +1,5 @@
+import type { TokenUsage } from "./types";
+
 /**
  * The chart palette, as roles rather than colours.
  *
@@ -15,6 +17,18 @@ export const SERIES_SLOTS = [
   "var(--series-3)",
   "var(--series-4)",
 ] as const;
+
+/**
+ * The four token categories, in the order they are stacked and listed. The order is also
+ * the colour order, so a category keeps one colour on the chart, in the tooltip and in every
+ * breakdown.
+ */
+export const TOKEN_CATEGORIES: Array<{ key: keyof TokenUsage; label: string; color: string }> = [
+  { key: "input", label: "Input", color: SERIES_SLOTS[0] },
+  { key: "output", label: "Output", color: SERIES_SLOTS[1] },
+  { key: "cacheRead", label: "Cached input", color: SERIES_SLOTS[2] },
+  { key: "reasoning", label: "Reasoning", color: SERIES_SLOTS[3] },
+];
 
 /** The de-emphasis grey the folded tail of a long list is drawn in. */
 export const SERIES_REST = "var(--series-rest)";
