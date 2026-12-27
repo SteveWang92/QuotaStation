@@ -6,6 +6,7 @@ mod reading_history;
 mod session;
 mod sessions;
 pub mod statusline;
+mod timing;
 
 use std::{env, path::PathBuf};
 

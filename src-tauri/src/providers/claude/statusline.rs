@@ -39,7 +39,7 @@ use crate::settings::{
 };
 use crate::summary::{QuotaSummary, QuotaWindow};
 
-use super::{FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, claude_home};
+use super::{FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, claude_home, timing::RequestTiming};
 
 /// The argument that turns this executable into the status-line command. It is deliberately
 /// specific: a stray argument must never be mistaken for a request to write to stdout
@@ -74,6 +74,8 @@ struct StatusLineInput {
     session_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     session_name: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    transcript_path: Option<PathBuf>,
     #[serde(default, deserialize_with = "lenient")]
     workspace: Option<Workspace>,
     #[serde(default, deserialize_with = "lenient")]
@@ -501,6 +503,11 @@ fn view_of<'a>(
     let stash = repository.as_deref().filter(|_| wants("stash")).and_then(crate::git::stash_count);
     let release =
         repository.as_deref().filter(|_| wants("release")).and_then(crate::git::release_status);
+    // The log is read only for a line that shows what it says.
+    let timing = input
+        .and_then(|input| input.transcript_path.as_deref())
+        .filter(|_| wants("tokenSpeed") || wants("firstToken"))
+        .and_then(super::timing::latest);
     let labels = settings.status_line_provider_labels;
     let today = summary.as_ref().and_then(today_totals);
     let week = summary.as_ref().and_then(week_totals);
@@ -526,6 +533,7 @@ fn view_of<'a>(
         }),
         duration_ms: cost
             .and_then(|cost| Some((cost.total_duration_ms?, cost.total_api_duration_ms))),
+        timing,
         week,
         last_reset,
         reset_credits,
@@ -726,6 +734,8 @@ struct StatusLineView<'a> {
     lines_changed: Option<(u64, u64)>,
     /// The session's wall-clock time and the part of it spent on the API, in milliseconds.
     duration_ms: Option<(u64, Option<u64>)>,
+    /// How fast the last reply that can be timed came back.
+    timing: Option<RequestTiming>,
     /// The last seven days' tokens across every provider, and their cost when known.
     week: Option<(u64, Option<f64>)>,
     last_reset: Option<ResetNote>,
@@ -902,6 +912,7 @@ fn group(id: &str) -> &str {
         | "pullRequest" => "project",
         "context" | "largeContext" | "cache" => "request",
         "linesChanged" | "duration" => "work",
+        "tokenSpeed" | "firstToken" => "speed",
         "today" | "week" => "usage",
         "lastReset" | "resetCredits" => "resets",
         // The session's name and cost, the client's version, how old the quota is, and each
@@ -1029,6 +1040,12 @@ fn status_line(view: &StatusLineView) -> String {
             "duration" => view.duration_ms.map(|(total, api)| match api {
                 Some(api) => format!("{} (api {})", elapsed(total), elapsed(api)),
                 None => elapsed(total),
+            }),
+            "tokenSpeed" => {
+                view.timing.map(|timing| format!("\u{2248}{:.0} tok/s", timing.tokens_per_second))
+            }
+            "firstToken" => view.timing.map(|timing| {
+                format!("first \u{2248}{:.1}s", timing.first_token_ms as f64 / 1_000.0)
             }),
             "week" => view.week.map(|(tokens, cost)| match cost {
                 Some(cost) => format!("week {} ${cost:.2}", tokens_short(tokens)),
@@ -1247,6 +1264,7 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
         large_context: true,
         lines_changed: Some((156, 23)),
         duration_ms: Some((45 * 60_000, Some(18 * 60_000))),
+        timing: Some(RequestTiming { first_token_ms: 1_200, tokens_per_second: 134.0 }),
         week: Some((85_000_000, Some(120.5))),
         last_reset: Some(ResetNote {
             provider: provider_label(ProviderKind::Codex, labels),
@@ -1554,6 +1572,7 @@ mod tests {
             large_context: false,
             lines_changed: None,
             duration_ms: None,
+            timing: None,
             week: None,
             last_reset: None,
             reset_credits: Vec::new(),
@@ -1847,16 +1866,26 @@ mod tests {
         session.large_context = true;
         session.lines_changed = Some((156, 23));
         session.duration_ms = Some((45 * 60_000, Some(125_000)));
+        session.timing = Some(RequestTiming { first_token_ms: 1_240, tokens_per_second: 133.6 });
         let default = plain(&status_line(&session));
         assert_eq!(default, "Opus", "nothing new appears until it is switched on");
 
         enable(
             &mut session,
-            &["sessionName", "outputStyle", "largeContext", "linesChanged", "duration"],
+            &[
+                "sessionName",
+                "outputStyle",
+                "largeContext",
+                "linesChanged",
+                "duration",
+                "tokenSpeed",
+                "firstToken",
+            ],
         );
         assert_eq!(
             plain(&status_line(&session)),
-            "Opus | refactor-auth\nctx >200k | +156 \u{2212}23 \u{b7} 45m (api 2m)",
+            "Opus | refactor-auth\nctx >200k | +156 \u{2212}23 \u{b7} 45m (api 2m) | \
+             \u{2248}134 tok/s \u{b7} first \u{2248}1.2s",
             "the default output style says nothing and is left out"
         );
     }

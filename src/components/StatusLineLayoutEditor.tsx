@@ -36,6 +36,8 @@ const SEGMENT_NAMES: Record<string, string> = {
   sessionCost: "Session cost",
   linesChanged: "Lines added and removed this session",
   duration: "Session time and API time",
+  tokenSpeed: "Output speed of the last timed reply, estimated",
+  firstToken: "Time to first token of the last timed reply, estimated",
   today: "Today's tokens and cost, every provider",
   week: "Last 7 days' tokens and cost, every provider",
   lastReset: "Most recent quota reset",

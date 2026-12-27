@@ -112,7 +112,7 @@ pub const STATUS_LINE_ROWS: u8 = 3;
 /// Every segment but the quotas, with the row it takes by default: the first says what the
 /// session and the project are, the second what Claude Code reported about this session,
 /// and the third what QuotaStation itself counted, after the quotas that open it.
-const SEGMENTS: [(&str, u8); 26] = [
+const SEGMENTS: [(&str, u8); 28] = [
     ("model", 1),
     ("mode", 1),
     ("sessionName", 1),
@@ -134,6 +134,8 @@ const SEGMENTS: [(&str, u8); 26] = [
     ("sessionCost", 2),
     ("linesChanged", 2),
     ("duration", 2),
+    ("tokenSpeed", 2),
+    ("firstToken", 2),
     ("today", 3),
     ("week", 3),
     ("lastReset", 3),

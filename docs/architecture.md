@@ -61,6 +61,9 @@ is open, so it also keeps a short record of the windows it was handed — the fi
 reading of each window's run, for 35 days — which is what recovers restarts that happened
 while QuotaStation was closed.
 
+When the line shows output speed or time to first token, the command also reads the end of the
+session's log for the timestamps both are estimated from.
+
 The status-line setting belongs to Claude Code, so QuotaStation changes it only after explicit
 confirmation. It will not replace a status line owned by another command, and removing the
 integration deletes only the entry QuotaStation added.

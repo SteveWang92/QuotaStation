@@ -10,6 +10,7 @@ on `main`, with the matching section below as its notes.
 ### Added
 
 - The Claude Code status line can show how much unreleased work a repository carries.
+- The Claude Code status line can show estimated output speed and time to first token.
 
 ### Fixed
 
