@@ -807,6 +807,11 @@ pub struct SessionCost {
     /// The client's own identifier for the session. It stays on this machine: the shared
     /// folder export carries aggregates, and nothing that names a session goes into it.
     pub session_id: String,
+    pub provider: ProviderKind,
+    /// What the client calls the session, and the last name of the folder it ran in. `None`
+    /// where the client recorded neither before its log was gone.
+    pub title: Option<String>,
+    pub project: Option<String>,
     /// The first entry the parser read for this session, and the span to its last. Both
     /// are measured the same way for every session, whatever its client recorded.
     pub session_started_at: String,
@@ -833,29 +838,16 @@ pub struct SessionCost {
     /// The models the session used, most expensive first.
     pub models: Vec<String>,
     /// What each model cost and the tokens it was priced for, which is what lets a later
-    /// parse keep a settled price. Only storage reads it.
-    #[serde(skip)]
+    /// parse keep a settled price.
     pub model_costs: Vec<SessionModelCost>,
 }
 
-/// One model's share of a session.
+/// One model's share of a session. Stored as JSON in this shape, so its field names are fixed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionModelCost {
     pub model: String,
     pub tokens: u64,
     pub cost_usd: f64,
-}
-
-/// Every session in a range, with the costs summed.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionCostSnapshot {
-    pub sessions: Vec<SessionCost>,
-    /// Both sums cover only the sessions whose client reported a cost, because a total
-    /// that compared all of one side against some of the other would be a wrong number
-    /// rather than a partial one.
-    pub reported_cost_usd: f64,
-    pub computed_cost_usd: f64,
 }
 
 /// How far the catalog's pricing is from the client's own, over the sessions that carry

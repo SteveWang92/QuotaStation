@@ -26,6 +26,8 @@ Windows taskbar.
   previewed in Settings.
 - Review hourly usage for recent ranges and daily usage for longer ranges.
 - Compare providers, models, token categories, devices, and the previous period.
+- Find sessions by name, project, model, duration, tokens, or cost, and open one to see its
+  usage and read its conversation and tool calls.
 - Keep a history of scheduled and possible early quota resets.
 - Switch a provider's quota off to stop reading and showing it, keeping its usage history.
 - Export diagnostics that leave out credentials, account details, prompts, source code, and
@@ -76,7 +78,8 @@ changes Claude Code's settings on an ordinary start.
   `time.windows.com`, and a daily download of the public pricing catalog from GitHub.
 - Provider credentials remain with the installed client or the operating system.
 - Prompts, source code, raw sessions, account details, and complete file paths are not stored
-  in QuotaStation's database or diagnostic export.
+  in QuotaStation's database or diagnostic export. A session's title and folder name are kept
+  in the local database; its conversation is read from the client's own log only while open.
 - Multi-machine sharing sends only hourly and daily totals through the folder you choose.
 
 ## Documentation

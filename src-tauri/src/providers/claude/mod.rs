@@ -1,3 +1,4 @@
+pub mod conversation;
 mod cost;
 mod history;
 pub mod notifications;

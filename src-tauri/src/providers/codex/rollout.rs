@@ -147,7 +147,7 @@ fn modified_since(entry: &std::fs::DirEntry, since: i64) -> bool {
     }
 }
 
-fn codex_home() -> Result<PathBuf> {
+pub(super) fn codex_home() -> Result<PathBuf> {
     if let Some(path) = env::var_os(CODEX_HOME_OVERRIDE).filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(path));
     }

@@ -287,6 +287,10 @@ export interface UsageRangeSnapshot {
 export interface SessionCost {
   /** The client's own identifier. It never leaves this machine. */
   sessionId: string;
+  provider: ProviderKey;
+  /** Null where the client named neither before its log was gone. */
+  title: string | null;
+  project: string | null;
   sessionStartedAt: string;
   /** From the session's first entry to its last, measured the same way for every session. */
   durationMs: number;
@@ -304,15 +308,43 @@ export interface SessionCost {
   usage: TokenUsage;
   /** The models the session used, most expensive first. */
   models: string[];
+  /** Empty for a session stored before each model's cost was recorded. */
+  modelCosts: SessionModelCost[];
 }
 
-export interface SessionCostSnapshot {
-  /** Newest first. */
-  sessions: SessionCost[];
-  /** Both sums cover only the sessions the client also priced, so the two can be compared
-      with each other. */
-  reportedCostUsd: number;
-  computedCostUsd: number;
+/** One model's share of a session, in the shape the core stores it. */
+export interface SessionModelCost {
+  model: string;
+  tokens: number;
+  cost_usd: number;
+}
+
+/** One page of a session's conversation, oldest turn first. */
+export interface SessionLog {
+  turns: SessionTurn[];
+  totalTurns: number;
+  /** The middle value over the session's replies, null where the log does not say. */
+  timing: { firstTokenMs: number | null; tokensPerSecond: number | null };
+}
+
+/** A prompt and everything done to answer it. */
+export interface SessionTurn {
+  index: number;
+  startedAt: string | null;
+  entries: SessionEntry[];
+}
+
+export interface SessionEntry {
+  id: number;
+  /** A note is something the client put into the conversation itself. */
+  kind: "prompt" | "reply" | "thinking" | "tool" | "note";
+  name: string | null;
+  summary: string | null;
+  text: string;
+  output: string | null;
+  failed: boolean;
+  /** Whether any of the text was left out. */
+  clipped: boolean;
 }
 
 export interface AcquisitionDiagnostics {

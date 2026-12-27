@@ -83,7 +83,8 @@ replays and forks, normalize tokens, and price them. Historical logs cannot repl
 server quota source.
 
 Persist normalized facts only — never prompts, source text, tool payloads, credentials, raw
-sessions, account email, or complete local paths. Quota samples convert directly to daily
+sessions, account email, or complete local paths. A session's title and the last name of its
+folder are the only words of it that are kept. Quota samples convert directly to daily
 summaries at the sample cutoff, with no hourly quota layer. Token usage is stored hourly for
 14 days as well as daily, because a one-to-three-day range is unreadable as one column per
 day; hourly rows are dropped at the cutoff rather than rolled up. Instants stay UTC; hour and
@@ -242,17 +243,23 @@ widget opens the same panel beside the widget.
   row for the current filters.
 - The chart palette is four fixed slots per theme, checked for lightness, chroma and
   colour-vision separation; a fifth series folds into "Other".
-- The usage history is read two ways over one set of filters: by day, and by session. The
-  sessions view is the full width of the page because it is the only place a session's two
-  cost figures can be read against each other, and it replaces the day content rather than
-  sitting under it. A session is placed by the local day it started on.
-- Every session the parsers read is listed, whichever provider it belongs to, with a filter
-  narrowing the list to the ones the client also priced. A session the client never priced
-  is a row with an empty client column, not an absence: what a session cost, how long it ran
-  and what it changed is the first question, and whether the client agrees is the second.
-- A session view carries aggregates only — its costs, its tokens, how long it ran, how much
-  code it changed, and a short form of its identifier. Project, prompt, tool-call and
-  raw-session content stay out.
+- The main window has three tabs. Overview holds quotas and usage by day, Sessions holds the
+  session list and one opened session, and Settings the rest. Overview and Sessions share one
+  range and provider choice, so moving between them is not a new question.
+- Every session the parsers read is listed, whichever provider it belongs to, placed by the
+  local day it started on. The renderer narrows and sorts the list, because the whole range is
+  already in hand: by name, project, model, duration, tokens, cost, and whether the client
+  priced it too. A session the client never priced is a row with an empty client column.
+- A session is named by its client's own title and the last name of the folder it ran in. Both
+  are stored, so a session keeps its name after its log is deleted; the full path is not. Codex
+  titles only the threads a user started, so the ones those threads started read "Subagent".
+- Usage and conversation are organised by session, never by request.
+- Opening a session reads its conversation from the client's own log: prompts and replies in
+  full view, with thinking, tool calls and client notes folded between them. It is shown and
+  let go of — never stored, logged, exported or shared — and a session whose log is gone shows
+  its usage alone. Long outputs are cut until asked for, and turns arrive a page at a time.
+- A session's output speed and first-token time are medians over its replies, estimated as in
+  the status line. Codex states its first-token time and nothing its speed could come from.
 - Settings is a scrolling page with a section nav, and holds the complete restart history,
   with the devices that detected each restart and, on hover, each device's source, timing
   and classification. A restart more than one device saw says so in the tooltip of its

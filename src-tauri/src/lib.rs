@@ -11,6 +11,7 @@ mod quick_panel;
 mod refresh;
 mod reinstall;
 mod sanitize;
+mod session_log;
 mod session_watcher;
 mod shell;
 mod summary;
@@ -803,6 +804,8 @@ pub fn run() {
             commands::forget_device,
             commands::get_quota_history,
             commands::get_session_costs,
+            commands::get_session_log,
+            commands::get_session_entry,
             commands::get_reset_history,
             commands::refresh_now,
             commands::accept_clock_time,

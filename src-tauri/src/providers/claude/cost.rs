@@ -26,13 +26,41 @@ use serde::Deserialize;
 
 use crate::{
     domain::{SessionCost, SessionModelCost, TokenUsage},
-    providers::ProviderKind,
+    providers::{ProviderKind, folder_name},
 };
 
 /// Every session in the entries the history parse loaded, oldest first.
 pub(super) fn sessions_from(entries: &[SessionUsageEntry]) -> Result<Vec<SessionCost>> {
-    let reported = reported_costs(&crate::providers::usage_files(ProviderKind::Claude)?);
-    Ok(sessions(computed_costs(entries), reported))
+    let mut records = ClientRecords::default();
+    for file in crate::providers::usage_files(ProviderKind::Claude)? {
+        read_client_records(&file, &mut records);
+    }
+    Ok(sessions(computed_costs(entries), records))
+}
+
+/// What Claude Code's own records say about its sessions, by session id.
+#[derive(Default)]
+struct ClientRecords {
+    reported: BTreeMap<String, Reported>,
+    names: BTreeMap<String, Name>,
+}
+
+#[derive(Default)]
+struct Name {
+    /// The name the user gave the session, which stands over the one Claude Code gave it.
+    custom_title: Option<String>,
+    ai_title: Option<String>,
+    project: Option<String>,
+}
+
+/// A naming record, or any record of the session for the folder it was written in.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NameRecord {
+    session_id: String,
+    custom_title: Option<String>,
+    ai_title: Option<String>,
+    cwd: Option<String>,
 }
 
 /// What Claude Code recorded for each session it recorded anything for.
@@ -99,19 +127,27 @@ struct CostState {
     total_lines_removed: i64,
 }
 
-fn reported_costs(files: &[std::path::PathBuf]) -> BTreeMap<String, Reported> {
-    let mut reported = BTreeMap::new();
-    for file in files {
-        read_reported_costs(file, &mut reported);
-    }
-    reported
-}
-
-/// A session's record is rewritten as the session goes on, and its total only accumulates,
-/// so the largest of them is the finished session.
-fn read_reported_costs(file: &Path, reported: &mut BTreeMap<String, Reported>) {
+/// A session's cost record is rewritten as the session goes on, and its total only
+/// accumulates, so the largest of them is the finished session. Its name can change, so the
+/// last one stands.
+fn read_client_records(file: &Path, records: &mut ClientRecords) {
     let Ok(handle) = File::open(file) else { return };
+    let mut has_project = false;
     for line in BufReader::new(handle).lines().map_while(Result::ok) {
+        let names = line.starts_with(r#"{"type":"custom-title""#)
+            || line.starts_with(r#"{"type":"ai-title""#);
+        if (names || (!has_project && line.contains(r#""cwd":""#)))
+            && let Ok(record) = serde_json::from_str::<NameRecord>(&line)
+        {
+            let name = records.names.entry(record.session_id).or_default();
+            name.custom_title = record.custom_title.or(name.custom_title.take());
+            name.ai_title = record.ai_title.or(name.ai_title.take());
+            // A session can move between folders; the one it started in names it.
+            if let Some(cwd) = record.cwd {
+                has_project = true;
+                name.project = name.project.take().or_else(|| folder_name(&cwd));
+            }
+        }
         // The type appears in every record; the string narrows the parse to the few lines
         // that could be one of these before any JSON is built.
         if !line.contains("cost-state") {
@@ -128,7 +164,8 @@ fn read_reported_costs(file: &Path, reported: &mut BTreeMap<String, Reported>) {
             lines_added: record.total_lines_added,
             lines_removed: record.total_lines_removed,
         };
-        reported
+        records
+            .reported
             .entry(record.session_id)
             .and_modify(|kept: &mut Reported| {
                 if entry.cost_usd > kept.cost_usd {
@@ -199,15 +236,16 @@ fn model_costs_of(computed: &Computed) -> Vec<SessionModelCost> {
 /// recorded them. A session the client summarised but the parser has no entries for is
 /// left out rather than listed with a nought it never spent — a session can be summarised
 /// in a log whose usage records were replayed into another one and deduplicated away.
-fn sessions(
-    computed: BTreeMap<String, Computed>,
-    mut reported: BTreeMap<String, Reported>,
-) -> Vec<SessionCost> {
+fn sessions(computed: BTreeMap<String, Computed>, mut records: ClientRecords) -> Vec<SessionCost> {
     let mut sessions: Vec<SessionCost> = computed
         .into_iter()
         .filter_map(|(session_id, computed)| {
-            let reported = reported.remove(&session_id);
+            let reported = records.reported.remove(&session_id);
+            let name = records.names.remove(&session_id).unwrap_or_default();
             Some(SessionCost {
+                provider: ProviderKind::Claude,
+                title: name.custom_title.or(name.ai_title),
+                project: name.project,
                 session_started_at: started_at(computed.first_entry_ms)?,
                 session_id,
                 duration_ms: computed.last_entry_ms - computed.first_entry_ms,
@@ -237,8 +275,18 @@ mod tests {
     use super::*;
     use crate::domain::session_gap_percent;
 
-    fn reported(cost_usd: f64) -> Reported {
-        Reported { cost_usd, complete: true, api_duration_ms: 0, lines_added: 0, lines_removed: 0 }
+    fn client(costs: &[(&str, f64)]) -> ClientRecords {
+        let reported = costs.iter().map(|&(id, cost_usd)| {
+            let reported = Reported {
+                cost_usd,
+                complete: true,
+                api_duration_ms: 0,
+                lines_added: 0,
+                lines_removed: 0,
+            };
+            (id.to_string(), reported)
+        });
+        ClientRecords { reported: reported.collect(), ..ClientRecords::default() }
     }
 
     fn computed(cost_usd: f64) -> Computed {
@@ -246,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_record_of_a_session_is_the_finished_one() {
+    fn a_session_is_read_from_the_largest_cost_and_the_name_the_user_gave_it() {
         let directory = std::env::temp_dir().join("quotastation-cost-state");
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("create cost fixture");
@@ -254,7 +302,11 @@ mod tests {
         std::fs::write(
             &file,
             concat!(
-                r#"{"type":"user","message":{"role":"user"}}"#,
+                r#"{"type":"user","message":{"role":"user"},"cwd":"D:\\Projects\\demo","sessionId":"a"}"#,
+                "\n",
+                r#"{"type":"custom-title","customTitle":"Chosen","sessionId":"a"}"#,
+                "\n",
+                r#"{"type":"ai-title","aiTitle":"Generated","sessionId":"a"}"#,
                 "\n",
                 r#"{"type":"cost-state","sessionId":"a","totalCostUSD":1.5,"startTime":1788187073329,"hasUnknownModelCost":false}"#,
                 "\n",
@@ -265,13 +317,16 @@ mod tests {
         )
         .expect("write cost fixture");
 
-        let mut costs = BTreeMap::new();
-        read_reported_costs(&file, &mut costs);
+        let mut records = ClientRecords::default();
+        read_client_records(&file, &mut records);
 
-        assert_eq!(costs.len(), 1);
-        let session = costs.get("a").expect("the session");
+        assert_eq!(records.reported.len(), 1);
+        let session = records.reported.get("a").expect("the session");
         assert_eq!(session.cost_usd, 2.25);
         assert!(!session.complete, "the later record owns the whole row");
+        let listed = sessions(BTreeMap::from([("a".to_string(), computed(1.0))]), records);
+        assert_eq!(listed[0].title.as_deref(), Some("Chosen"), "the user's own name stands");
+        assert_eq!(listed[0].project.as_deref(), Some("demo"));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -279,10 +334,7 @@ mod tests {
     fn a_session_the_parser_has_no_entries_for_is_not_listed() {
         let listed = sessions(
             BTreeMap::from([("known".to_string(), computed(2.2))]),
-            BTreeMap::from([
-                ("known".to_string(), reported(2.0)),
-                ("gone".to_string(), reported(3.0)),
-            ]),
+            client(&[("known", 2.0), ("gone", 3.0)]),
         );
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].session_id, "known");
@@ -296,7 +348,7 @@ mod tests {
                 ("priced".to_string(), computed(2.2)),
                 ("unpriced".to_string(), computed(4.0)),
             ]),
-            BTreeMap::from([("priced".to_string(), reported(2.0))]),
+            client(&[("priced", 2.0)]),
         );
         let unpriced =
             listed.iter().find(|session| session.session_id == "unpriced").expect("the session");
@@ -309,10 +361,8 @@ mod tests {
 
     #[test]
     fn the_gap_is_measured_against_what_the_client_reported() {
-        let listed = sessions(
-            BTreeMap::from([("a".to_string(), computed(2.2))]),
-            BTreeMap::from([("a".to_string(), reported(2.0))]),
-        );
+        let listed =
+            sessions(BTreeMap::from([("a".to_string(), computed(2.2))]), client(&[("a", 2.0)]));
         assert!((session_gap_percent(&listed).expect("a gap") - 10.0).abs() < 1e-9);
         assert_eq!(session_gap_percent(&[]), None);
     }
@@ -335,8 +385,10 @@ mod tests {
         );
         for session in sessions.iter().rev().take(5) {
             println!(
-                "{}: reported {} computed ${:.4}",
+                "{}: {:?} in {:?}, reported {} computed ${:.4}",
                 session.session_started_at,
+                session.title,
+                session.project,
                 session.reported_cost_usd.map_or("none".to_string(), |cost| format!("${cost:.4}")),
                 session.computed_cost_usd
             );

@@ -8,8 +8,8 @@ use sqlx::{AssertSqlSafe, Row};
 
 use crate::domain::{
     CCUSAGE_REVISION, COST_REVISION, DailyUsagePoint, DeviceUsage, HistorySnapshot,
-    HourlyUsagePoint, ModelUsageRow, SessionCost, SessionCostSnapshot, SessionModelCost,
-    TokenUsage, UsageHoursSnapshot, UsageRangeSnapshot, UsageWindowSnapshot,
+    HourlyUsagePoint, ModelUsageRow, SessionCost, SessionModelCost, TokenUsage, UsageHoursSnapshot,
+    UsageRangeSnapshot, UsageWindowSnapshot,
 };
 use crate::providers::ProviderKind;
 
@@ -144,11 +144,18 @@ fn settle_session(
 }
 
 /// One stored session comparison, as the surfaces read it back.
-fn session_cost_from_row(row: &sqlx::sqlite::SqliteRow) -> SessionCost {
+fn session_cost_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<SessionCost> {
     let tokens = |column: &str| row.get::<i64, _>(column).max(0) as u64;
     let models: String = row.get("models");
-    SessionCost {
+    let model_costs: Option<String> = row.get("model_costs");
+    Ok(SessionCost {
         session_id: row.get("session_id"),
+        provider: ProviderKind::ALL
+            .into_iter()
+            .find(|kind| kind.key() == row.get::<&str, _>("provider"))
+            .context("a stored session belongs to no known provider")?,
+        title: row.get("title"),
+        project: row.get("project"),
         session_started_at: row.get("session_started_at"),
         duration_ms: row.get("duration_ms"),
         computed_cost_usd: row.get("computed_cost_usd"),
@@ -170,8 +177,12 @@ fn session_cost_from_row(row: &sqlx::sqlite::SqliteRow) -> SessionCost {
             .filter(|model| !model.is_empty())
             .map(str::to_string)
             .collect(),
-        model_costs: Vec::new(),
-    }
+        model_costs: model_costs
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .context("a stored session's model costs could not be read")?
+            .unwrap_or_default(),
+    })
 }
 
 impl Storage {
@@ -445,8 +456,8 @@ impl Storage {
                   api_duration_ms, lines_added, lines_removed, input_tokens, cache_read_tokens, \
                   output_tokens, reasoning_tokens, total_tokens, models, model_costs, \
                   split_kind, parser_revision, pricing_catalog_revision, cost_revision, \
-                  updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                  updated_at, title, project) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT(provider_instance_id, session_id) DO UPDATE SET \
                  session_started_at=excluded.session_started_at, \
                  duration_ms=excluded.duration_ms, \
@@ -468,7 +479,9 @@ impl Storage {
                  parser_revision=excluded.parser_revision, \
                  pricing_catalog_revision=excluded.pricing_catalog_revision, \
                  cost_revision=excluded.cost_revision, \
-                 updated_at=excluded.updated_at",
+                 updated_at=excluded.updated_at, \
+                 title=COALESCE(excluded.title, title), \
+                 project=COALESCE(excluded.project, project)",
             )
             .bind(provider_id)
             .bind(&session.session_id)
@@ -493,6 +506,8 @@ impl Storage {
             .bind(revision)
             .bind(COST_REVISION)
             .bind(observed_at)
+            .bind(&session.title)
+            .bind(&session.project)
             .execute(&mut *tx)
             .await?;
         }
@@ -613,8 +628,8 @@ impl Storage {
         Ok(None)
     }
 
-    /// Every session that started inside a range, newest first, with the costs of the
-    /// comparable ones summed. `None` is the combined view, as it is for usage.
+    /// Every session that started inside a range, newest first. `None` is the combined view,
+    /// as it is for usage.
     ///
     /// The range is read in the application zone's days like every other history query,
     /// because the dates on screen are the ones the reader picked in that zone.
@@ -623,7 +638,7 @@ impl Storage {
         provider: Option<ProviderKind>,
         start_date: &str,
         end_date: &str,
-    ) -> Result<SessionCostSnapshot> {
+    ) -> Result<Vec<SessionCost>> {
         let provider_id = match provider {
             Some(kind) => Some(self.provider_id(kind).await?),
             None => None,
@@ -634,8 +649,9 @@ impl Storage {
             "SELECT session_id, session_started_at, duration_ms, computed_cost_usd, \
              independent, reported_cost_usd, reported_complete, api_duration_ms, lines_added, \
              lines_removed, input_tokens, cache_read_tokens, output_tokens, reasoning_tokens, \
-             total_tokens, models \
+             total_tokens, models, model_costs, title, project, provider \
              FROM session_costs \
+             JOIN provider_instances ON provider_instances.id = provider_instance_id \
              WHERE (? IS NULL OR provider_instance_id = ?) \
              AND unixepoch(session_started_at) >= ? AND unixepoch(session_started_at) < ? \
              ORDER BY session_started_at DESC",
@@ -646,15 +662,7 @@ impl Storage {
         .bind(until)
         .fetch_all(&self.pool)
         .await?;
-        let sessions: Vec<SessionCost> = rows.iter().map(session_cost_from_row).collect();
-        // Only the sessions the client also priced belong in either sum: adding every
-        // computed cost to a reported total that covers a few of them would state a gap
-        // that measures which sessions carry the record, not how the two sides differ.
-        let compared = sessions.iter().filter(|session| session.reported_cost_usd.is_some());
-        let reported_cost_usd =
-            compared.clone().filter_map(|session| session.reported_cost_usd).sum();
-        let computed_cost_usd = compared.map(|session| session.computed_cost_usd).sum();
-        Ok(SessionCostSnapshot { sessions, reported_cost_usd, computed_cost_usd })
+        rows.iter().map(session_cost_from_row).collect()
     }
 
     /// Providers that have usage rows on any device. Imported rows count exactly like

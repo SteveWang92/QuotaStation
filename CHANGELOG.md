@@ -11,6 +11,12 @@ on `main`, with the matching section below as its notes.
 
 - The Claude Code status line can show how much unreleased work a repository carries.
 - The Claude Code status line can show estimated output speed and time to first token.
+- Sessions show their name and project, and can be searched, filtered and sorted.
+- Opening a session shows its usage, conversation, tool calls, output speed and first-token time.
+
+### Changed
+
+- The main window is organised into Overview, Sessions and Settings tabs.
 
 ### Fixed
 
