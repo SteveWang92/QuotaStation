@@ -399,10 +399,9 @@ mod tests {
     async fn claude_session_costs_pair_with_the_computed_estimate() {
         let system_timezone = jiff::tz::TimeZone::system();
         let timezone = system_timezone.iana_name().unwrap_or("UTC");
-        let (_, sessions) =
-            super::super::history::read_history(Account::DEFAULT, timezone)
-                .await
-                .expect("read session costs");
+        let (_, sessions) = super::super::history::read_history(Account::DEFAULT, timezone)
+            .await
+            .expect("read session costs");
         println!(
             "{} session(s) read, {:.1}% apart, {} independent",
             sessions.len(),

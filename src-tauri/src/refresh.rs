@@ -43,11 +43,7 @@ pub async fn refresh_live_for_provider(
 }
 
 /// The same for every account of one client, behind one publication.
-pub async fn refresh_live_for_client(
-    app: &AppHandle,
-    state: &Arc<AppState>,
-    client: ProviderKind,
-) {
+pub async fn refresh_live_for_client(app: &AppHandle, state: &Arc<AppState>, client: ProviderKind) {
     let _publish_guard = state.refresh_publish_lock.lock().await;
     let mut accounts = AppState::local_providers();
     accounts.retain(|provider| provider.client() == client);
