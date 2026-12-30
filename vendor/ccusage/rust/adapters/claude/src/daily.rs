@@ -21,7 +21,7 @@ use crate::{
 use super::{
     advisor_usages_from_line, chunk_file_indexes_by_size, has_unsupported_null_field,
     is_semver_prefix,
-    paths::{claude_paths, extract_project, extract_session_parts, usage_files},
+    paths::{extract_project, extract_session_parts, report_paths, usage_files},
     usage_dedupe_hash,
 };
 
@@ -141,7 +141,7 @@ fn load_deduped_entries(
     shared: &SharedArgs,
     project_filter: Option<&str>,
 ) -> Result<Vec<DailyLoadedEntry>> {
-    let paths = claude_paths()?;
+    let paths = report_paths(shared)?;
     let files = usage_files(&paths, project_filter);
     if files.is_empty() {
         return Ok(Vec::new());

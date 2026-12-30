@@ -1,6 +1,6 @@
 //! Which Claude Code sessions are running right now, and where.
 //!
-//! Claude Code records one small file per live session under `~/.claude/sessions`, naming
+//! Claude Code records one small file per live session under its configuration directory, naming
 //! the host it was started from, and removes it when the session ends. QuotaStation reads
 //! one field of it — the entry point — because that field decides whether the status-line
 //! bridge can ever produce a reading: Claude Code only renders a status line in a terminal,
@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use super::claude_home;
+use super::Account;
 
 /// Entry points that host Claude Code inside their own interface rather than a terminal.
 /// A host that is not listed is assumed to be a terminal, which is the safe direction: it
@@ -33,8 +33,8 @@ impl LiveSessions {
     }
 }
 
-pub fn live_sessions() -> LiveSessions {
-    claude_home().map(|home| count_in(&home.join("sessions"))).unwrap_or_default()
+pub fn live_sessions(account: Account) -> LiveSessions {
+    account.home().map(|home| count_in(&home.join("sessions"))).unwrap_or_default()
 }
 
 fn count_in(directory: &Path) -> LiveSessions {

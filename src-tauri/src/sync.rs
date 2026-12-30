@@ -35,10 +35,14 @@ use crate::{
 /// reader knows what a file can be trusted to say. A reader accepts every version up to
 /// its own; a newer file is left alone, and reported, rather than read as though this build
 /// understood it.
-///
-/// It is also the version an import is stored at: a file read by a build whose version was
-/// lower is read again, since that build may have passed over content it did not know.
-pub(crate) const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 1;
+
+/// The version of what this build takes from a file, stored with each import. It moves
+/// whenever the build starts to read content an earlier one passed over, such as the rows of
+/// a named Claude account, so a file read at a lower version is read again however unchanged
+/// it is. The file's own format does not move for that: a build that does not know a row
+/// skips it and still reads the rest.
+pub(crate) const READER_VERSION: u32 = 2;
 
 const FILE_PREFIX: &str = "usage-";
 const FILE_SUFFIX: &str = ".json";
@@ -163,7 +167,7 @@ async fn export(
 }
 
 /// Reads every other machine's file that has moved since it was last read, or that was last
-/// read at an older format version than this build reads.
+/// read at an older [`READER_VERSION`] than this build's.
 ///
 /// A file that cannot be read is skipped with a diagnostic and nothing more: a sync client
 /// halfway through replacing one is an ordinary event, and the next refresh finds it whole.
@@ -554,10 +558,10 @@ mod tests {
             device_name: "Laptop".into(),
             timezone: crate::clock::zone_name(),
             parser_revision: "test".into(),
-            daily: Vec::new(),
+            daily: vec![DeviceUsageRow { provider: "claude:work".into(), ..row("2026-08-29") }],
             hourly: Vec::new(),
             resets: vec![SharedResetEvent {
-                provider: "codex".into(),
+                provider: "claude:work".into(),
                 window_kind: crate::domain::LimitKind::Primary,
                 window_duration_mins: 300,
                 anchored_at: 1_800_000_000,
@@ -582,15 +586,18 @@ mod tests {
         .expect("timestamp")
         .as_second();
 
-        // What a build that stored no version leaves behind once it has read this exact
-        // file and passed over the restart it could not understand.
+        // What an earlier build leaves behind once it has read this exact file and passed
+        // over the account it did not know.
         let raw = sqlx::SqlitePool::connect(&format!("sqlite:{}", database.path.display()))
             .await
             .expect("open the database");
         sqlx::query(
-            "INSERT INTO devices (id, display_name, last_import_at, source_modified_at)              VALUES ('dd04', 'Laptop', '2026-09-01T00:00:00Z', ?)",
+            "INSERT INTO devices \
+             (id, display_name, last_import_at, source_modified_at, import_format_version) \
+             VALUES ('dd04', 'Laptop', '2026-09-01T00:00:00Z', ?, ?)",
         )
         .bind(modified)
+        .bind(READER_VERSION - 1)
         .execute(&raw)
         .await
         .expect("record the earlier read");
@@ -600,12 +607,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
 
         assert!(failures.is_empty(), "{failures:?}");
-        let resets = state
-            .storage
-            .load_reset_history(crate::providers::ProviderKind::Codex)
-            .await
-            .expect("load resets");
+        let work = crate::providers::ProviderKind::parse("claude:work").expect("an account");
+        let resets = state.storage.load_reset_history(work).await.expect("load resets");
         assert_eq!(resets.len(), 1, "the restart the earlier build passed over is imported");
+        assert_eq!(
+            state.storage.load_usage_providers().await.expect("load providers"),
+            [work],
+            "the account has a history of its own"
+        );
         let devices = state.storage.load_devices().await.expect("load devices");
         let device = devices.iter().find(|device| device.id == "dd04").expect("the device");
         assert!(device.read_current(modified), "the file is now read at this build's version");

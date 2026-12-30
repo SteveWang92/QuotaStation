@@ -77,6 +77,14 @@ Claude usage history comes from local session files. Those files can reconstruct
 of a five-hour session window but do not contain its allowance, so a log-only reading has no
 percentage and cannot supply the seven-day window.
 
+Claude Code keeps one sign-in's credentials, settings and logs in one configuration directory,
+so a Claude account is that directory. `~/.claude` is the default account, with the provider key
+`claude`; every `~/.claude-<name>` that holds Claude Code's own `.claude.json` is another, with
+the key `claude:<name>`. Each account is a provider of its own through storage, sync, quota,
+alerts and sessions, and a client's refresh interval and status-line layout are shared by its
+accounts. The status-line command and the Stop hook learn which account ran them from the
+`CLAUDE_CONFIG_DIR` they inherit, and each account's readings are kept in a file of its own.
+
 QuotaStation does not call Anthropic directly or read Claude Code's sign-in token. It reads
 only the plan name stored beside the token.
 

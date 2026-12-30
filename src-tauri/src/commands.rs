@@ -12,12 +12,15 @@ use crate::domain::{
     DeviceDiagnostics, DiagnosticsSnapshot, QuotaHistorySnapshot, SessionCost, UsageHoursSnapshot,
     UsageRangeSnapshot, UsageWindowSnapshot, WorkspaceSnapshot,
 };
-use crate::providers::{ProviderKind, claude::notifications, claude::statusline};
+use crate::providers::{
+    ProviderKind,
+    claude::{Account, notifications, statusline},
+};
 use crate::session_log::{self, SessionLog};
 use tauri::{Emitter, Manager, State};
 
 use crate::{
-    AppState, apply_theme, build_kind, demo, diagnostic_export, domain, log, refresh, sanitize,
+    AppState, apply_theme, build_kind, diagnostic_export, domain, log, refresh, sanitize,
     schedule_taskbar_widget_placement, set_taskbar_widget_visible, settings, storage, taskbar,
     theme,
 };
@@ -161,7 +164,7 @@ pub(crate) async fn get_reset_history(
         });
         history.push(ProviderResetHistory {
             provider,
-            display_name: provider.display_name().to_string(),
+            display_name: state.names_of(provider).0,
             resets: result.map_err(|error| error.to_string())?,
         });
     }
@@ -314,16 +317,24 @@ pub(crate) fn set_taskbar_widget_size(
 pub(crate) struct ProviderChoice {
     provider: ProviderKind,
     display_name: String,
+    /// What the account alone is called, for a Claude account that shares the display with
+    /// another. Nothing names the only one.
+    account_name: Option<String>,
 }
 
 #[tauri::command]
-pub(crate) fn get_provider_choices() -> Vec<ProviderChoice> {
-    ProviderKind::ALL
+pub(crate) fn get_provider_choices(state: State<'_, Arc<AppState>>) -> Vec<ProviderChoice> {
+    let settings = state.settings();
+    let shown = state.enabled_providers();
+    AppState::local_providers()
         .into_iter()
-        .filter(|provider| demo::requested() || provider.is_installed())
-        .map(|provider| ProviderChoice {
-            provider,
-            display_name: provider.display_name().to_string(),
+        .map(|provider| {
+            let display_name = settings.names_of(provider, &shown).0;
+            let account_name = match provider {
+                ProviderKind::Claude(account) => settings.account_name(account, &shown),
+                ProviderKind::Codex => None,
+            };
+            ProviderChoice { provider, display_name, account_name }
         })
         .collect()
 }
@@ -387,13 +398,16 @@ fn settings_changes(previous: &AppSettings, next: &AppSettings) -> Vec<String> {
     if previous.quota_disabled_providers != next.quota_disabled_providers {
         changes.push(format!(
             "quota tracked for [{}]",
-            ProviderKind::ALL
+            AppState::local_providers()
                 .into_iter()
                 .filter(|provider| AppState::quota_tracked(next, *provider))
                 .map(ProviderKind::key)
                 .collect::<Vec<_>>()
                 .join(" ")
         ));
+    }
+    if previous.account_names != next.account_names {
+        changes.push("account names".to_string());
     }
     if previous.dismissed_reset_notices != next.dismissed_reset_notices {
         changes
@@ -444,6 +458,7 @@ pub(crate) async fn set_app_settings(
         }
     }
     let quota_changed = previous.quota_disabled_providers != settings.quota_disabled_providers;
+    let accounts_renamed = previous.account_names != settings.account_names;
     let taskbar_changed = previous.taskbar_widget_enabled != settings.taskbar_widget_enabled;
     let display_changed = previous.taskbar_widget_display != settings.taskbar_widget_display;
     let theme_changed = previous.theme != settings.theme;
@@ -477,6 +492,15 @@ pub(crate) async fn set_app_settings(
             refresh::refresh_history(&refresh_app, &refresh_state).await;
         });
     }
+    if accounts_renamed {
+        // Every surface draws the names the snapshot carries. Spawned for the same reason as
+        // the publication below.
+        let publish_app = app.clone();
+        let publish_state = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            refresh::republish(&publish_app, &publish_state).await;
+        });
+    }
     if quota_changed {
         // Switching quota off has to clear it from the surfaces now rather than at the next
         // scheduled read, and switching it back on has nothing in memory to draw until
@@ -489,7 +513,7 @@ pub(crate) async fn set_app_settings(
         tauri::async_runtime::spawn(async move {
             refresh::republish(&publish_app, &publish_state).await;
         });
-        let returning = ProviderKind::ALL.into_iter().filter(|provider| {
+        let returning = AppState::local_providers().into_iter().filter(|provider| {
             !AppState::quota_tracked(&previous, *provider)
                 && AppState::quota_tracked(&updated, *provider)
         });
@@ -537,35 +561,50 @@ pub(crate) async fn set_app_settings(
     Ok(SettingsView::of(updated))
 }
 
-/// Whether Claude Code hands its quota to QuotaStation, for the card that offers to set
-/// that up. Reading it touches only Claude Code's settings file, so it needs no refresh.
-#[tauri::command]
-pub(crate) fn get_claude_status_line() -> statusline::BridgeStatus {
-    statusline::bridge_status()
+/// The Claude account a command is about. Only Claude Code has a status line and hooks to
+/// register in.
+fn claude_account(provider: ProviderKind) -> Result<Account, String> {
+    match provider {
+        ProviderKind::Claude(account) => Ok(account),
+        ProviderKind::Codex => Err("Only Claude Code has this setting.".to_string()),
+    }
 }
 
-/// Registers or removes QuotaStation as Claude Code's status-line command. Claude Code
+/// Whether an account's Claude Code hands its quota to QuotaStation, for the card that
+/// offers to set that up. Reading it touches only Claude Code's settings file, so it
+/// needs no refresh.
+#[tauri::command]
+pub(crate) fn get_claude_status_line(
+    provider: ProviderKind,
+) -> Result<statusline::BridgeStatus, String> {
+    Ok(statusline::bridge_status(claude_account(provider)?))
+}
+
+/// Registers or removes QuotaStation as one account's status-line command. Claude Code
 /// hands the two quota windows to that command and to nothing else, so this is what turns
 /// the seven-day window and both percentages on, without a credential or a network call.
 #[tauri::command]
 pub(crate) async fn set_claude_status_line(
     app: tauri::AppHandle,
+    provider: ProviderKind,
     installed: bool,
     state: State<'_, Arc<AppState>>,
 ) -> Result<statusline::BridgeStatus, String> {
-    let result = if installed { statusline::install() } else { statusline::remove() };
+    let account = claude_account(provider)?;
+    let result = if installed { statusline::install(account) } else { statusline::remove(account) };
+    let key = account.key();
     log::write(match &result {
-        Ok(()) if installed => "status line installed into Claude Code's settings".to_string(),
-        Ok(()) => "status line removed from Claude Code's settings".to_string(),
-        Err(error) => format!("status line update failed: {error:#}"),
+        Ok(()) if installed => format!("status line installed into {key}'s settings"),
+        Ok(()) => format!("status line removed from {key}'s settings"),
+        Err(error) => format!("status line update for {key} failed: {error:#}"),
     });
     result.map_err(|error| {
         sanitize::sanitize_error(&error.to_string(), "Status line update failed")
     })?;
     // Claude Code writes the first reading on its next turn, so this refresh only picks up
     // one that is already there; the session watcher and the poll carry the rest.
-    refresh::refresh_live_for_provider(&app, state.inner(), ProviderKind::Claude).await;
-    Ok(statusline::bridge_status())
+    refresh::refresh_live_for_provider(&app, state.inner(), provider).await;
+    Ok(statusline::bridge_status(account))
 }
 
 /// The status line a layout would draw, for the settings page to show before Claude Code
@@ -578,27 +617,33 @@ pub(crate) fn preview_claude_status_line(
     statusline::preview(layout, labels)
 }
 
-/// Whether Claude Code tells QuotaStation that a turn has finished.
+/// Whether an account's Claude Code tells QuotaStation that a turn has finished.
 #[tauri::command]
-pub(crate) fn get_claude_notifications() -> bool {
-    notifications::installed()
+pub(crate) fn get_claude_notifications(provider: ProviderKind) -> Result<bool, String> {
+    Ok(notifications::installed(claude_account(provider)?))
 }
 
-/// Registers or removes QuotaStation as Claude Code's Stop hook, which is the only way to
+/// Registers or removes QuotaStation as one account's Stop hook, which is the only way to
 /// learn that a turn finished: Claude Code's own notification channel reaches a handful of
 /// terminals, and none of them are the ones this runs beside.
 #[tauri::command]
-pub(crate) fn set_claude_notifications(installed: bool) -> Result<bool, String> {
-    let result = if installed { notifications::install() } else { notifications::remove() };
+pub(crate) fn set_claude_notifications(
+    provider: ProviderKind,
+    installed: bool,
+) -> Result<bool, String> {
+    let account = claude_account(provider)?;
+    let result =
+        if installed { notifications::install(account) } else { notifications::remove(account) };
+    let key = account.key();
     log::write(match &result {
-        Ok(()) if installed => "finished-turn hook installed into Claude Code".to_string(),
-        Ok(()) => "finished-turn hook removed from Claude Code".to_string(),
-        Err(error) => format!("finished-turn hook update failed: {error:#}"),
+        Ok(()) if installed => format!("finished-turn hook installed for {key}"),
+        Ok(()) => format!("finished-turn hook removed for {key}"),
+        Err(error) => format!("finished-turn hook update for {key} failed: {error:#}"),
     });
     result.map_err(|error| {
         sanitize::sanitize_error(&error.to_string(), "Notification hook update failed")
     })?;
-    Ok(notifications::installed())
+    Ok(notifications::installed(account))
 }
 
 /// The palettes every window should be drawing in right now.
@@ -612,19 +657,22 @@ pub(crate) async fn get_diagnostics(
     app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<DiagnosticsSnapshot, String> {
-    collect_diagnostics(&app, state.inner()).await
+    collect_diagnostics(&app, state.inner(), |provider| state.names_of(provider).0).await
 }
 
 async fn collect_diagnostics(
     app: &tauri::AppHandle,
     state: &AppState,
+    name_of: impl Fn(ProviderKind) -> String,
 ) -> Result<DiagnosticsSnapshot, String> {
     let mut acquisitions = Vec::new();
     let settings = state.settings();
     for provider in AppState::local_providers() {
-        let rows = state.storage.load_acquisition_diagnostics(provider).await.map_err(|error| {
-            sanitize::sanitize_error(&error.to_string(), "Diagnostics unavailable")
-        })?;
+        let name = name_of(provider);
+        let rows =
+            state.storage.load_acquisition_diagnostics(provider, &name).await.map_err(|error| {
+                sanitize::sanitize_error(&error.to_string(), "Diagnostics unavailable")
+            })?;
         // A path nothing uses any more has no status worth reporting: leaving the last
         // failed quota read here would keep the panel asking to be looked at for a source
         // the user switched off.
@@ -708,9 +756,13 @@ pub(crate) async fn export_diagnostics(
         return Err("Save the diagnostic export as a JSON file.".to_string());
     }
     log::write("diagnostics export requested");
-    let diagnostics = collect_diagnostics(&app, state.inner()).await?;
+    let shown = state.enabled_providers();
+    let diagnostics = collect_diagnostics(&app, state.inner(), |provider| {
+        diagnostic_export::neutral_name(provider, &shown)
+    })
+    .await?;
     let mut providers = Vec::new();
-    for provider in state.enabled_providers() {
+    for &provider in &shown {
         providers.push(state.read_snapshot(provider, Clone::clone).await);
     }
     diagnostic_export::DiagnosticExport::new(diagnostics, providers).write_to(&path)?;

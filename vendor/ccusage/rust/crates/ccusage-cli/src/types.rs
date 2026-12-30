@@ -52,6 +52,8 @@ pub struct SharedArgs {
     pub no_cost: bool,
     pub pricing_overrides: BTreeMap<String, PricingOverride>,
     pub pi_stores: Vec<NamedPiStore>,
+    /// The Claude config directories to read, or `None` to discover them.
+    pub claude_config_dirs: Option<Vec<PathBuf>>,
 }
 
 impl SharedArgs {

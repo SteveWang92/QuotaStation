@@ -21,6 +21,7 @@ import { statusColor } from "../theme";
 import type { ProviderSnapshot, WorkspaceSnapshot } from "../types";
 import { useSnapshot } from "../useSnapshot";
 import { addDays, today } from "../zone";
+import { AccountDot } from "./AccountDot";
 import { ProviderSetup } from "./ProviderSetup";
 import { QuotaGlanceRow } from "./QuotaGlanceRow";
 import { QuotaSection } from "./QuotaSection";
@@ -104,19 +105,28 @@ function CompactRestart({ snapshot }: { snapshot: ProviderSnapshot }) {
   );
 }
 
+interface ProviderColumnProps {
+  snapshot: ProviderSnapshot;
+  /** Every provider in the workspace, which decides what tells this one apart. */
+  providers: ProviderSnapshot[];
+}
+
 /**
  * The same provider at compact density: one line per quota window, the week behind them, and
  * what today went to. The exact reset time, the tenths of a percent and the exact token count
  * are all a dashboard away.
  */
-function CompactProvider({ snapshot }: { snapshot: ProviderSnapshot }) {
+function CompactProvider({ snapshot, providers }: ProviderColumnProps) {
   const providerColor = statusColor(snapshot.compactStatus);
   // Yesterday and today are the last two days of the same week the trend is drawn from.
   const delta = formatDelta(snapshot.today.total, snapshot.dailyTotals.at(-2) ?? 0);
   return (
     <section className="quick-provider" aria-label={`${snapshot.displayName} status`}>
       <header className="quick-provider-header">
-        <h2>{snapshot.displayName}</h2>
+        <h2>
+          <AccountDot provider={snapshot.provider} providers={providers} />
+          {snapshot.displayName}
+        </h2>
         <span style={{ color: providerColor }}>{snapshot.compactStatus.label}</span>
       </header>
       {snapshot.signInRequired ? (
@@ -167,11 +177,14 @@ function CompactProvider({ snapshot }: { snapshot: ProviderSnapshot }) {
   );
 }
 
-function ProviderColumn({ snapshot }: { snapshot: ProviderSnapshot }) {
+function ProviderColumn({ snapshot, providers }: ProviderColumnProps) {
   return (
     <section className="quick-provider" aria-label={`${snapshot.displayName} status`}>
       <header className="quick-provider-header">
-        <h2>{snapshot.displayName}</h2>
+        <h2>
+          <AccountDot provider={snapshot.provider} providers={providers} />
+          {snapshot.displayName}
+        </h2>
         <span style={{ color: statusColor(snapshot.compactStatus) }}>
           {snapshot.compactStatus.label}
         </span>
@@ -284,9 +297,17 @@ export function QuickPanel({ initialWorkspace }: { initialWorkspace: WorkspaceSn
         {providers.length > 0 ? (
           providers.map((snapshot) =>
             compact ? (
-              <CompactProvider key={snapshot.provider} snapshot={snapshot} />
+              <CompactProvider
+                key={snapshot.provider}
+                snapshot={snapshot}
+                providers={workspace.providers}
+              />
             ) : (
-              <ProviderColumn key={snapshot.provider} snapshot={snapshot} />
+              <ProviderColumn
+                key={snapshot.provider}
+                snapshot={snapshot}
+                providers={workspace.providers}
+              />
             ),
           )
         ) : !loaded ? null : workspace.providers.length > 0 ? (

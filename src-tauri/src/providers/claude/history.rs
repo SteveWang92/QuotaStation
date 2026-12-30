@@ -10,21 +10,30 @@ use crate::{
     providers::hours,
 };
 
+use super::Account;
+
 /// The daily and hourly history and the session list, from one parse of the session logs.
-pub async fn read_history(timezone: &str) -> Result<(HistorySnapshot, Vec<SessionCost>)> {
+pub async fn read_history(
+    account: Account,
+    timezone: &str,
+) -> Result<(HistorySnapshot, Vec<SessionCost>)> {
     let timezone = timezone.to_string();
-    tokio::task::spawn_blocking(move || read_history_blocking(&timezone))
+    tokio::task::spawn_blocking(move || read_history_blocking(account, &timezone))
         .await
         .context("Claude history parser stopped unexpectedly")?
 }
 
-fn read_history_blocking(timezone: &str) -> Result<(HistorySnapshot, Vec<SessionCost>)> {
+fn read_history_blocking(
+    account: Account,
+    timezone: &str,
+) -> Result<(HistorySnapshot, Vec<SessionCost>)> {
     // `breakdown` is what populates the per-model rows the dashboard shows.
     let (summaries, hourly, entries) = load_daily_hourly_and_session_entries(
         &SharedArgs {
             json: true,
             breakdown: true,
             timezone: Some(timezone.to_string()),
+            claude_config_dirs: Some(account.log_homes()),
             ..SharedArgs::default()
         },
         None,
@@ -67,7 +76,7 @@ fn read_history_blocking(timezone: &str) -> Result<(HistorySnapshot, Vec<Session
         });
     }
     days.sort_by(|a, b| a.date.cmp(&b.date));
-    let sessions = super::cost::sessions_from(&entries)?;
+    let sessions = super::cost::sessions_from(account, &entries)?;
     Ok((HistorySnapshot { days, hours: hourly_buckets(hourly, timezone) }, sessions))
 }
 
@@ -138,7 +147,8 @@ mod tests {
     async fn claude_history_parses_into_the_shared_daily_shape() {
         let system_timezone = jiff::tz::TimeZone::system();
         let timezone = system_timezone.iana_name().unwrap_or("UTC");
-        let (history, _) = read_history(timezone).await.expect("parse Claude history");
+        let (history, _) =
+            read_history(Account::DEFAULT, timezone).await.expect("parse Claude history");
         assert!(!history.days.is_empty(), "no Claude usage days were parsed");
         let last = history.days.last().expect("a most recent day");
         println!(

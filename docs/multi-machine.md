@@ -19,6 +19,10 @@ Each device writes one JSON file containing:
 - the estimated API cost for each row; and
 - the quota restarts it knows of, each with the name and ID of the device that detected it.
 
+A Claude account other than the default one is identified by the end of its configuration folder's
+name, such as `work` for `.claude-work`. Folders with the same name on two computers count as one
+account.
+
 The file never contains project names, local paths, session IDs, prompts, account details,
 credentials, source code, or raw provider logs.
 

@@ -37,14 +37,14 @@ use crate::settings::AppSettings;
 use crate::tray::{build_tray, show_main};
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{Arc, Mutex as StdMutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use domain::{ProviderSnapshot, SharedFolderDiagnostics, WatcherDiagnostics, WorkspaceSnapshot};
-use providers::{ProviderKind, claude::notifications, claude::statusline};
+use providers::{ProviderKind, claude::accounts, claude::notifications, claude::statusline};
 use storage::Storage;
 
 /// The NSIS uninstaller's private entry point. It is deliberately not a general cleanup
@@ -72,15 +72,18 @@ pub fn run_uninstall_cleanup() -> Option<i32> {
     }
     reinstall::record_uninstall();
     let mut failed = false;
-    for (name, result) in [
-        ("Claude Code status line", statusline::remove()),
-        ("Claude Code notification hook", notifications::remove()),
-    ] {
-        match result {
-            Ok(()) => log::write(format!("uninstall removed the {name}")),
-            Err(error) => {
-                failed = true;
-                log::write(format!("uninstall could not remove the {name}: {error:#}"));
+    for account in accounts::all() {
+        for (name, result) in [
+            ("status line", statusline::remove(account)),
+            ("notification hook", notifications::remove(account)),
+        ] {
+            let key = account.key();
+            match result {
+                Ok(()) => log::write(format!("uninstall removed the {key} {name}")),
+                Err(error) => {
+                    failed = true;
+                    log::write(format!("uninstall could not remove the {key} {name}: {error:#}"));
+                }
             }
         }
     }
@@ -215,15 +218,23 @@ impl AppState {
         self.detected_providers.lock().map(|providers| providers.clone()).unwrap_or_default()
     }
 
+    /// A provider's full and short name beside the others on display.
+    fn names_of(&self, provider: ProviderKind) -> (String, String) {
+        self.settings().names_of(provider, &self.enabled_providers())
+    }
+
     /// Which provider clients have left usage records on this machine. These are the only
     /// providers the live reader, history parser and filesystem watcher may touch.
     fn local_providers() -> Vec<ProviderKind> {
         // A demo instance reads no provider, so nothing about this machine may decide which
         // ones it shows: it answers for every provider the seeded database describes.
         if demo::requested() {
-            return ProviderKind::ALL.to_vec();
+            return demo::providers();
         }
-        ProviderKind::ALL.into_iter().filter(|provider| provider.is_installed()).collect()
+        std::iter::once(ProviderKind::Codex)
+            .chain(accounts::all().into_iter().map(ProviderKind::Claude))
+            .filter(|provider| provider.is_installed())
+            .collect()
     }
 
     /// Whether this provider's quota is tracked: read from its client and drawn beside it.
@@ -266,10 +277,8 @@ impl AppState {
     async fn refresh_enabled_providers(&self) -> anyhow::Result<()> {
         let local = Self::local_providers();
         let stored = self.storage.load_usage_providers().await?;
-        let enabled = ProviderKind::ALL
-            .into_iter()
-            .filter(|provider| local.contains(provider) || stored.contains(provider))
-            .collect::<Vec<_>>();
+        let enabled: Vec<_> =
+            local.iter().chain(&stored).copied().collect::<BTreeSet<_>>().into_iter().collect();
         let mut remote = Vec::new();
         for &provider in enabled.iter().filter(|provider| !local.contains(provider)) {
             let mut snapshot = self.storage.load_snapshot(provider).await?;
@@ -328,14 +337,16 @@ impl AppState {
         let local = Self::local_providers();
         let settings = self.settings();
         let snapshots = self.snapshots.read().await;
-        let providers = self
-            .enabled_providers()
-            .into_iter()
-            .map(|provider| {
+        let enabled = self.enabled_providers();
+        let providers = enabled
+            .iter()
+            .map(|&provider| {
                 let mut snapshot = snapshots
                     .get(&provider)
                     .cloned()
                     .unwrap_or_else(|| ProviderSnapshot::new(provider));
+                (snapshot.display_name, snapshot.short_name) =
+                    settings.names_of(provider, &enabled);
                 snapshot.remote_usage_only = !local.contains(&provider);
                 snapshot.quota_disabled =
                     !snapshot.remote_usage_only && !Self::quota_tracked(&settings, provider);
@@ -452,24 +463,21 @@ fn raise_finished_turns(app: &tauri::AppHandle) {
     // The title says which event this is, the same way the quota notifications do. Windows
     // already prints the application's name above it, so spending the title on
     // "QuotaStation" left every notification looking alike in the action centre.
+    let state = app.state::<Arc<AppState>>();
     for event in notifications::take_pending(jiff::Timestamp::now().as_second()) {
+        let title = format!("{} finished responding", state.names_of(event.provider).0);
         let body = finished_body(&event);
         match event.terminal {
             // Clicking goes back to the terminal the turn ran in. The tab inside it is the
             // user's to pick: nothing outside Windows Terminal can choose one.
             Some(target) => {
-                alerts::raise_with_action(
-                    app,
-                    "Claude Code finished responding",
-                    &body,
-                    move || {
-                        if !terminal::focus(target) {
-                            log::write("the terminal a finished turn ran in could not be raised");
-                        }
-                    },
-                );
+                alerts::raise_with_action(app, &title, &body, move || {
+                    if !terminal::focus(target) {
+                        log::write("the terminal a finished turn ran in could not be raised");
+                    }
+                });
             }
-            None => alerts::raise(app, "Claude Code finished responding", &body),
+            None => alerts::raise(app, &title, &body),
         }
     }
 }
@@ -594,17 +602,22 @@ pub fn run() {
             Some(vec![autostart::BACKGROUND_ARG]),
         ))
         .setup(|app| {
+            let installed_for = |installed: fn(providers::claude::Account) -> bool| {
+                accounts::all()
+                    .into_iter()
+                    .filter(|account| installed(*account))
+                    .map(|account| account.key())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
             log::write(format!(
-                "application started, version {} ({} build {}), {}, status line {}, finished-turn hook {}",
+                "application started, version {} ({} build {}), {}, status line for [{}], finished-turn hook for [{}]",
                 app.package_info().version,
                 build_kind(),
                 env!("QUOTASTATION_BUILD_COMMIT"),
                 if autostart::requested() { "started in the background" } else { "started with a window" },
-                match statusline::bridge_status().installed {
-                    true => "installed",
-                    false => "not installed",
-                },
-                on_off(notifications::installed()),
+                installed_for(statusline::installed),
+                installed_for(notifications::installed),
             ));
             let app_data_dir = app.path().app_data_dir()?;
             let demo = demo::requested();
@@ -733,15 +746,16 @@ pub fn run() {
                 }
             });
             if !demo {
-                // Each provider polls on its own interval: a local process tolerates a
-                // frequent read, a rate-limited remote endpoint does not.
-                for provider in ProviderKind::ALL {
+                // Each client polls on its own interval: a local process tolerates a frequent
+                // read, a rate-limited remote endpoint does not. Its accounts are read
+                // together, whichever of them the computer has by then.
+                for client in ProviderKind::CLIENTS {
                     let app_handle = app.handle().clone();
                     let live_state = app.state::<Arc<AppState>>().inner().clone();
                     tauri::async_runtime::spawn(async move {
                         loop {
-                            tokio::time::sleep(live_state.live_refresh_delay(provider).await).await;
-                            refresh::refresh_live_for_provider(&app_handle, &live_state, provider)
+                            tokio::time::sleep(live_state.live_refresh_delay(client).await).await;
+                            refresh::refresh_live_for_client(&app_handle, &live_state, client)
                                 .await;
                         }
                     });

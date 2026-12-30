@@ -28,8 +28,7 @@ pub async fn refresh_all(app: &AppHandle, state: &Arc<AppState>) -> WorkspaceSna
     workspace
 }
 
-/// Refreshes one provider's live quota, for the schedulers that run each provider on its
-/// own interval.
+/// Refreshes one provider's live quota, for a setting that has just changed what it reads.
 pub async fn refresh_live_for_provider(
     app: &AppHandle,
     state: &Arc<AppState>,
@@ -40,6 +39,18 @@ pub async fn refresh_live_for_provider(
         return;
     }
     refresh_live_for(state, &[provider]).await;
+    publish_snapshot(app, state).await;
+}
+
+/// The same for every account of one client, behind one publication.
+pub async fn refresh_live_for_client(app: &AppHandle, state: &Arc<AppState>, client: ProviderKind) {
+    let _publish_guard = state.refresh_publish_lock.lock().await;
+    let mut accounts = AppState::local_providers();
+    accounts.retain(|provider| provider.client() == client);
+    if accounts.is_empty() {
+        return;
+    }
+    refresh_live_for(state, &accounts).await;
     publish_snapshot(app, state).await;
 }
 
@@ -549,7 +560,7 @@ mod tests {
     async fn diagnostics_for(state: &Arc<AppState>, path: &str) -> (String, Option<String>) {
         let entry = state
             .storage
-            .load_acquisition_diagnostics(CODEX)
+            .load_acquisition_diagnostics(CODEX, CODEX.display_name())
             .await
             .expect("load diagnostics")
             .into_iter()

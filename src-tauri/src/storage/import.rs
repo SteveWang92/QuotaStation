@@ -3,14 +3,15 @@
 //! The shared folder carries rows and restarts between devices; nothing here reads a
 //! provider, and an imported row is never counted as local.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use sqlx::{AssertSqlSafe, Row};
 
 use crate::domain::SharedResetEvent;
 use crate::domain::{DeviceUsageRow, LimitResetEvent};
-use crate::sync::FORMAT_VERSION;
+use crate::providers::ProviderKind;
+use crate::sync::READER_VERSION;
 
 use super::resets::{ResetObservation, parse_classification};
 use super::{LOCAL_DEVICE, Storage, parse_kind};
@@ -25,8 +26,8 @@ pub struct DeviceRecord {
     /// The modification time of the file this device's rows were read from, which is what
     /// decides whether the next refresh has to read it again.
     pub source_modified_at: Option<i64>,
-    /// The shared-file format version the file was read at. `None` for a reading made
-    /// before the version was stored.
+    /// The [`READER_VERSION`] the file was read at. `None` for a reading made before the
+    /// version was stored.
     pub import_format_version: Option<u32>,
     /// Whether the user forgot this device. Its file is then left unread until its
     /// modification time moves away from `source_modified_at`.
@@ -60,7 +61,7 @@ impl DeviceRecord {
     pub fn read_current(&self, modified: i64) -> bool {
         self.source_modified_at == Some(modified)
             && (self.forgotten
-                || self.import_format_version.is_some_and(|version| version >= FORMAT_VERSION))
+                || self.import_format_version.is_some_and(|version| version >= READER_VERSION))
     }
 }
 
@@ -281,6 +282,18 @@ impl Storage {
         device: &DeviceImport<'_>,
         imported_at: &str,
     ) -> Result<usize> {
+        // A Claude account only the other device has needs a row here before its usage can be
+        // stored.
+        let (daily, hourly) = device.usage.unwrap_or_default();
+        let keys: BTreeSet<&str> = daily
+            .iter()
+            .chain(hourly)
+            .map(|row| row.provider.as_str())
+            .chain(device.resets.iter().map(|reset| reset.provider.as_str()))
+            .collect();
+        for provider in keys.into_iter().filter_map(ProviderKind::parse) {
+            self.provider_id(provider).await?;
+        }
         let providers: BTreeMap<String, i64> =
             sqlx::query("SELECT id, provider FROM provider_instances")
                 .fetch_all(&self.pool)
@@ -304,7 +317,7 @@ impl Storage {
             .bind(device.display_name)
             .bind(imported_at)
             .bind(device.source_modified_at)
-            .bind(FORMAT_VERSION)
+            .bind(READER_VERSION)
             .execute(&mut *tx)
             .await?;
             for table in ["daily_usage", "hourly_usage"] {

@@ -11,11 +11,11 @@
 
 use std::path::Path;
 
-use super::claude_home;
+use super::Account;
 
 /// The plan recorded next to the sign-in token, when there is one.
-pub fn plan_type() -> Option<String> {
-    let path = claude_home()?.join(".credentials.json");
+pub fn plan_type(account: Account) -> Option<String> {
+    let path = account.home()?.join(".credentials.json");
     read_plan_type(&path)
 }
 

@@ -29,13 +29,19 @@ use crate::{
     providers::{ProviderKind, folder_name},
 };
 
+use super::Account;
+
 /// Every session in the entries the history parse loaded, oldest first.
-pub(super) fn sessions_from(entries: &[SessionUsageEntry]) -> Result<Vec<SessionCost>> {
+pub(super) fn sessions_from(
+    account: Account,
+    entries: &[SessionUsageEntry],
+) -> Result<Vec<SessionCost>> {
+    let provider = ProviderKind::Claude(account);
     let mut records = ClientRecords::default();
-    for file in crate::providers::usage_files(ProviderKind::Claude)? {
+    for file in crate::providers::usage_files(provider)? {
         read_client_records(&file, &mut records);
     }
-    Ok(sessions(computed_costs(entries), records))
+    Ok(sessions(provider, computed_costs(entries), records))
 }
 
 /// What Claude Code's own records say about its sessions, by session id.
@@ -239,14 +245,18 @@ fn model_costs_of(computed: &Computed) -> Vec<SessionModelCost> {
 /// recorded them. A session the client summarised but the parser has no entries for is
 /// left out rather than listed with a nought it never spent — a session can be summarised
 /// in a log whose usage records were replayed into another one and deduplicated away.
-fn sessions(computed: BTreeMap<String, Computed>, mut records: ClientRecords) -> Vec<SessionCost> {
+fn sessions(
+    provider: ProviderKind,
+    computed: BTreeMap<String, Computed>,
+    mut records: ClientRecords,
+) -> Vec<SessionCost> {
     let mut sessions: Vec<SessionCost> = computed
         .into_iter()
         .filter_map(|(session_id, computed)| {
             let reported = records.reported.remove(&session_id);
             let name = records.names.remove(&session_id).unwrap_or_default();
             Some(SessionCost {
-                provider: ProviderKind::Claude,
+                provider,
                 title: name.custom_title.or(name.ai_title),
                 project: name.project,
                 session_started_at: started_at(computed.first_entry_ms)?,
@@ -329,7 +339,11 @@ mod tests {
         let session = records.reported.get("a").expect("the session");
         assert_eq!(session.cost_usd, 2.25);
         assert!(!session.complete, "the later record owns the whole row");
-        let listed = sessions(BTreeMap::from([("a".to_string(), computed(1.0))]), records);
+        let listed = sessions(
+            ProviderKind::CLAUDE,
+            BTreeMap::from([("a".to_string(), computed(1.0))]),
+            records,
+        );
         assert_eq!(listed[0].title.as_deref(), Some("Chosen"), "the user's own name stands");
         assert_eq!(listed[0].project.as_deref(), Some("demo"));
         let _ = std::fs::remove_dir_all(&directory);
@@ -338,6 +352,7 @@ mod tests {
     #[test]
     fn a_session_the_parser_has_no_entries_for_is_not_listed() {
         let listed = sessions(
+            ProviderKind::CLAUDE,
             BTreeMap::from([("known".to_string(), computed(2.2))]),
             client(&[("known", 2.0), ("gone", 3.0)]),
         );
@@ -349,6 +364,7 @@ mod tests {
     #[test]
     fn a_session_the_client_never_priced_is_listed_without_the_clients_figures() {
         let listed = sessions(
+            ProviderKind::CLAUDE,
             BTreeMap::from([
                 ("priced".to_string(), computed(2.2)),
                 ("unpriced".to_string(), computed(4.0)),
@@ -366,8 +382,11 @@ mod tests {
 
     #[test]
     fn the_gap_is_measured_against_what_the_client_reported() {
-        let listed =
-            sessions(BTreeMap::from([("a".to_string(), computed(2.2))]), client(&[("a", 2.0)]));
+        let listed = sessions(
+            ProviderKind::CLAUDE,
+            BTreeMap::from([("a".to_string(), computed(2.2))]),
+            client(&[("a", 2.0)]),
+        );
         assert!((session_gap_percent(&listed).expect("a gap") - 10.0).abs() < 1e-9);
         assert_eq!(session_gap_percent(&[]), None);
     }
@@ -380,8 +399,9 @@ mod tests {
     async fn claude_session_costs_pair_with_the_computed_estimate() {
         let system_timezone = jiff::tz::TimeZone::system();
         let timezone = system_timezone.iana_name().unwrap_or("UTC");
-        let (_, sessions) =
-            super::super::history::read_history(timezone).await.expect("read session costs");
+        let (_, sessions) = super::super::history::read_history(Account::DEFAULT, timezone)
+            .await
+            .expect("read session costs");
         println!(
             "{} session(s) read, {:.1}% apart, {} independent",
             sessions.len(),

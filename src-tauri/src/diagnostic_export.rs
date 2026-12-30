@@ -12,8 +12,26 @@ use crate::domain::{
     AcquisitionDiagnostics, DiagnosticsSnapshot, LimitWindow, ProviderSnapshot,
     RetentionDiagnostics, SharedFolderDiagnostics, WatcherDiagnostics,
 };
+use crate::providers::ProviderKind;
 
 const FORMAT_VERSION: u32 = 1;
+
+/// A named Claude account's place among the `shown` accounts, the default one being the first.
+/// The report tells accounts apart by it, because a name or a folder can say who they are.
+fn account_number(provider: ProviderKind, shown: &[ProviderKind]) -> Option<usize> {
+    let mut named = shown
+        .iter()
+        .filter(|kind| kind.client() == ProviderKind::CLAUDE && **kind != ProviderKind::CLAUDE);
+    named.position(|kind| *kind == provider).map(|index| index + 2)
+}
+
+/// What the report calls a provider.
+pub fn neutral_name(provider: ProviderKind, shown: &[ProviderKind]) -> String {
+    match account_number(provider, shown) {
+        Some(number) => format!("{} {number}", provider.display_name()),
+        None => provider.display_name().to_string(),
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +111,7 @@ struct ExportLimit {
 
 impl DiagnosticExport {
     pub fn new(diagnostics: DiagnosticsSnapshot, providers: Vec<ProviderSnapshot>) -> Self {
+        let shown: Vec<_> = providers.iter().map(|provider| provider.provider).collect();
         Self {
             format_version: FORMAT_VERSION,
             exported_at: jiff::Timestamp::now().to_string(),
@@ -114,7 +133,10 @@ impl DiagnosticExport {
             providers: providers
                 .into_iter()
                 .map(|provider| ExportProvider {
-                    provider: provider.provider.key().to_string(),
+                    provider: match account_number(provider.provider, &shown) {
+                        Some(number) => format!("{}-{number}", provider.provider.client().key()),
+                        None => provider.provider.key().to_string(),
+                    },
                     limits: provider.limits.iter().map(ExportLimit::from).collect(),
                 })
                 .collect(),
@@ -192,10 +214,10 @@ impl From<&LimitWindow> for ExportLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{domain::DeviceDiagnostics, providers::ProviderKind};
+    use crate::domain::DeviceDiagnostics;
 
     #[test]
-    fn omits_device_identifiers_from_the_serialized_export() {
+    fn omits_device_and_account_identifiers_from_the_serialized_export() {
         let diagnostics = DiagnosticsSnapshot {
             watcher: WatcherDiagnostics::default(),
             acquisitions: Vec::new(),
@@ -220,13 +242,17 @@ mod tests {
             build_commit: "commit".to_string(),
             build_kind: "debug".to_string(),
         };
-        let export =
-            DiagnosticExport::new(diagnostics, vec![ProviderSnapshot::new(ProviderKind::Codex)]);
+        let work = ProviderKind::parse("claude:work").expect("an account");
+        let shown = [ProviderKind::Codex, ProviderKind::CLAUDE, work];
+        let export = DiagnosticExport::new(diagnostics, shown.map(ProviderSnapshot::new).to_vec());
 
         let json = serde_json::to_string(&export).expect("serialize export");
         assert!(!json.contains("secret-device-id"));
         assert!(!json.contains("Private computer"));
         assert!(!json.contains("C:\\Users\\owner"));
         assert!(!json.contains("devices"));
+        assert!(!json.contains("claude:work"));
+        assert!(json.contains("claude-2"));
+        assert_eq!(neutral_name(work, &shown), "Claude Code 2");
     }
 }

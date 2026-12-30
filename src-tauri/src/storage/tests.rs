@@ -770,7 +770,7 @@ async fn a_range_with_no_provider_counts_every_provider_together() {
         .await
         .expect("save Codex history");
     storage
-        .save_history(ProviderKind::Claude, &claude, "Australia/Brisbane", "2026-08-01T00:00:00Z")
+        .save_history(ProviderKind::CLAUDE, &claude, "Australia/Brisbane", "2026-08-01T00:00:00Z")
         .await
         .expect("save Claude history");
 
@@ -912,7 +912,7 @@ async fn imported_usage_makes_a_provider_available_without_local_history() {
 
     assert_eq!(
         storage.load_usage_providers().await.expect("load providers"),
-        [ProviderKind::Claude]
+        [ProviderKind::CLAUDE]
     );
 }
 
@@ -1172,7 +1172,7 @@ async fn a_range_with_no_readings_has_no_windows_to_draw() {
 #[tokio::test]
 async fn a_restart_is_inferred_only_from_the_source_that_publishes_the_window() {
     let (storage, _database) = open_storage().await;
-    let claude = ProviderKind::Claude;
+    let claude = ProviderKind::CLAUDE;
     let logged = |used, resets_at| {
         let mut live = weekly_live(used, resets_at);
         live.limits[0].source = WindowSource::SessionLog;
@@ -1199,7 +1199,7 @@ async fn a_restart_is_inferred_only_from_the_source_that_publishes_the_window() 
 #[tokio::test]
 async fn a_reading_without_an_allowance_leaves_the_measured_window_it_cannot_replace() {
     let (storage, _database) = open_storage().await;
-    let claude = ProviderKind::Claude;
+    let claude = ProviderKind::CLAUDE;
     let published = |used, resets_at| {
         let mut live = weekly_live(used, resets_at);
         live.limits[0].source = WindowSource::StatusLine;
@@ -1243,7 +1243,7 @@ async fn a_reading_without_an_allowance_leaves_the_measured_window_it_cannot_rep
 #[tokio::test]
 async fn a_window_no_source_has_measured_is_stored_from_the_timing_alone() {
     let (storage, _database) = open_storage().await;
-    let claude = ProviderKind::Claude;
+    let claude = ProviderKind::CLAUDE;
     let mut live = weekly_live(0.0, 1_786_800_000);
     live.limits[0].used_percent = None;
     live.limits[0].source = WindowSource::SessionLog;
@@ -1259,7 +1259,7 @@ async fn a_window_no_source_has_measured_is_stored_from_the_timing_alone() {
 #[tokio::test]
 async fn a_claude_window_the_status_line_published_records_its_restart() {
     let (storage, _database) = open_storage().await;
-    let claude = ProviderKind::Claude;
+    let claude = ProviderKind::CLAUDE;
     let published = |used, resets_at| {
         let mut live = weekly_live(used, resets_at);
         live.limits[0].source = WindowSource::StatusLine;
@@ -1777,7 +1777,7 @@ async fn a_restart_this_machine_replays_after_another_device_shared_it_is_one_re
             resets_at: anchor + 18_000,
         },
     ];
-    let claude = ProviderKind::Claude;
+    let claude = ProviderKind::CLAUDE;
     storage.backfill_resets(claude, &observations, "2027-01-15T10:00:00Z").await.expect("backfill");
     // Replaying the same record again, and reading the other file again, change nothing.
     storage.backfill_resets(claude, &observations, "2027-01-15T11:00:00Z").await.expect("rerun");

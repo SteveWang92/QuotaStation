@@ -7,6 +7,15 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-30
+
+### Added
+
+- Several Claude accounts are tracked side by side, each with its own quota, history and alerts.
+- Claude accounts can be named in Settings and carry their own colour on each page.
+- The status line and finished-turn notification are installed separately for each Claude account.
+- The status line shows the current Claude account's quota first, then the others'.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added
@@ -351,7 +360,8 @@ anything leaving the computer.
 - Provider integrations are read-only, and the application makes no outbound network
   requests of its own.
 
-[Unreleased]: https://github.com/SteveWang92/QuotaStation/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/SteveWang92/QuotaStation/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/SteveWang92/QuotaStation/compare/v1.5.1...v1.5.2

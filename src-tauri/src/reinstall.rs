@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::providers::claude::{claude_home, notifications, statusline};
+use crate::providers::claude::{Account, accounts, notifications, statusline};
 
 const FILE: &str = "restore-integrations.json";
 
@@ -27,12 +27,19 @@ const FILE: &str = "restore-integrations.json";
 struct Removed {
     claude_status_line: bool,
     claude_notifications: bool,
+    /// The same two for the named Claude accounts, by provider key.
+    account_status_lines: Vec<String>,
+    account_notifications: Vec<String>,
     start_with_windows: bool,
 }
 
 impl Removed {
     fn any(&self) -> bool {
-        self.claude_status_line || self.claude_notifications || self.start_with_windows
+        self.claude_status_line
+            || self.claude_notifications
+            || !self.account_status_lines.is_empty()
+            || !self.account_notifications.is_empty()
+            || self.start_with_windows
     }
 }
 
@@ -46,9 +53,18 @@ fn note_path() -> Option<PathBuf> {
 /// wanted. Selecting **Delete app data** deletes this note along with everything else,
 /// which is the right answer: an uninstall that keeps nothing has nothing to restore.
 pub fn record_uninstall() {
+    let named = |installed: fn(Account) -> bool| {
+        accounts::named()
+            .into_iter()
+            .filter(|account| installed(*account))
+            .map(|account| account.key().to_string())
+            .collect()
+    };
     let removed = Removed {
-        claude_status_line: statusline::installed(),
-        claude_notifications: notifications::installed(),
+        claude_status_line: statusline::installed(Account::DEFAULT),
+        claude_notifications: notifications::installed(Account::DEFAULT),
+        account_status_lines: named(statusline::installed),
+        account_notifications: named(notifications::installed),
         start_with_windows: logon_entry_is_ours(),
     };
     if !removed.any() {
@@ -89,12 +105,19 @@ pub fn restore_after_reinstall<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     // Claude Code may have been uninstalled too. Installing into a settings file in a
     // directory that no longer exists would leave a stray configuration for a program that
     // is not there.
-    let claude_present = claude_home().is_some_and(|home| home.is_dir());
-    if removed.claude_status_line && claude_present {
-        report("Claude Code status line", statusline::install());
+    let present = |default: bool, named: &[String]| {
+        default
+            .then_some(Account::DEFAULT)
+            .into_iter()
+            .chain(named.iter().filter_map(|key| Account::parse(key)))
+            .filter(|account| account.home().is_some_and(|home| home.is_dir()))
+            .collect::<Vec<_>>()
+    };
+    for account in present(removed.claude_status_line, &removed.account_status_lines) {
+        report(&format!("{} status line", account.key()), statusline::install(account));
     }
-    if removed.claude_notifications && claude_present {
-        report("Claude Code notification hook", notifications::install());
+    for account in present(removed.claude_notifications, &removed.account_notifications) {
+        report(&format!("{} notification hook", account.key()), notifications::install(account));
     }
     if removed.start_with_windows {
         use tauri_plugin_autostart::ManagerExt;

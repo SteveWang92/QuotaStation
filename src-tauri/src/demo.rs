@@ -15,6 +15,8 @@
 //! The data itself is not here and is not in the shipped application: `cargo run --example
 //! seed_demo` writes it. See `docs/development.md`.
 
+use crate::providers::ProviderKind;
+
 /// Starts QuotaStation against the demonstration database, with no provider access.
 pub const DEMO_ARG: &str = "--demo";
 
@@ -25,6 +27,12 @@ pub const DATABASE_FILE: &str = "quotastation-demo.db";
 /// real one: it carries this machine's device name, which is exactly the kind of detail a
 /// published screenshot should not show.
 pub const SETTINGS_FILE: &str = "settings-demo.json";
+
+/// The providers a demonstration shows: each client, and a second Claude account beside the
+/// default one.
+pub fn providers() -> Vec<ProviderKind> {
+    ProviderKind::CLIENTS.into_iter().chain(ProviderKind::parse("claude:work")).collect()
+}
 
 /// Whether this process was asked to run as a demonstration.
 pub fn requested() -> bool {
