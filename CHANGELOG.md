@@ -7,6 +7,13 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- Several Claude accounts are tracked side by side, each with its own quota, history and alerts.
+- Claude accounts can be named in Settings and carry their own colour on each page.
+- The status line and finished-turn notification are installed separately for each Claude account.
+- The status line shows the current Claude account's quota first, then the others'.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added

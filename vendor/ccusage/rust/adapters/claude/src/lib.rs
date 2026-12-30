@@ -30,9 +30,8 @@ use crate::{
 
 #[doc(hidden)]
 pub use paths::timestamp_from_line;
-pub use paths::{claude_usage_paths, has_claude_usage_records};
-pub use paths::usage_files;
-pub(crate) use paths::{claude_paths, extract_project, extract_session_parts};
+pub(crate) use paths::{extract_project, extract_session_parts, report_paths};
+pub use paths::{claude_paths, usage_files};
 
 pub fn load_entries(shared: &SharedArgs, project_filter: Option<&str>) -> Result<Vec<LoadedEntry>> {
     progress::track_usage_load(progress::UsageLoadAgent("Claude"), shared.json, || {
@@ -81,7 +80,7 @@ fn load_entries_inner(
     shared: &SharedArgs,
     project_filter: Option<&str>,
 ) -> Result<Vec<LoadedEntry>> {
-    let paths = claude_paths()?;
+    let paths = report_paths(shared)?;
     debug_log(
         shared,
         format!(

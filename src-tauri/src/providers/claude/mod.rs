@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod conversation;
 mod cost;
 mod history;
@@ -9,8 +10,6 @@ mod sessions;
 pub mod statusline;
 mod timing;
 
-use std::{env, path::PathBuf};
-
 use anyhow::Result;
 
 use crate::domain::{LimitKind, LimitWindow, LiveSnapshot};
@@ -18,6 +17,7 @@ use crate::domain::{LimitKind, LimitWindow, LiveSnapshot};
 #[cfg(test)]
 use crate::domain::{Freshness, PaceLevel, QuotaLevel, WindowSource};
 
+pub use accounts::Account;
 pub use history::read_history;
 pub use reading_history::read_observations;
 
@@ -26,22 +26,7 @@ pub const FIVE_HOUR_WINDOW_MINS: i64 = 300;
 /// Claude's long window is seven days, which `LimitKind::window_label` names "Weekly".
 pub const SEVEN_DAY_WINDOW_MINS: i64 = 10_080;
 
-/// The directory Claude Code keeps its configuration, credentials, and session logs in.
-///
-/// `CLAUDE_CONFIG_DIR` may list several directories; everything QuotaStation reads lives
-/// with the first one, matching how the log parser resolves its own paths.
-pub fn claude_home() -> Option<PathBuf> {
-    if let Some(configured) = env::var_os("CLAUDE_CONFIG_DIR") {
-        let configured = configured.to_string_lossy().into_owned();
-        if let Some(first) = configured.split(',').map(str::trim).find(|value| !value.is_empty()) {
-            return Some(PathBuf::from(first));
-        }
-    }
-    let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")).map(PathBuf::from)?;
-    Some(home.join(".claude"))
-}
-
-/// Claude quota, from the two sources this machine can offer, in order of what each one
+/// One account's quota, from the two sources this machine can offer, in order of what each one
 /// actually knows.
 ///
 /// Claude Code's own status line is the better of them: when the bridge is installed it
@@ -49,26 +34,30 @@ pub fn claude_home() -> Option<PathBuf> {
 /// credential, and shares no rate limit. It only speaks while Claude Code is running, so the
 /// session logs remain underneath it — they are written whatever else is configured, and
 /// they give the five-hour window's timing, though never an allowance.
-pub async fn read_live() -> Result<LiveSnapshot> {
-    let plan_type = plan::plan_type();
-    let reported = statusline::read_windows()?;
+pub async fn read_live(account: Account) -> Result<LiveSnapshot> {
+    let plan_type = plan::plan_type(account);
+    let reported = statusline::read_windows(account)?;
     // The session logs give the five-hour window alone, and a window the status line
     // reported wins the merge below, so the logs are parsed only when it did not.
     if reported.iter().any(|window| window.kind == LimitKind::Primary) {
-        return Ok(logged(LiveSnapshot {
-            plan_type,
-            limits: merge_windows(reported, Vec::new()),
-            earned_reset_count: None,
-            earned_reset_expires_at: None,
-        }));
+        let limits = merge_windows(reported, Vec::new());
+        return Ok(logged(
+            account,
+            LiveSnapshot {
+                plan_type,
+                limits,
+                earned_reset_count: None,
+                earned_reset_expires_at: None,
+            },
+        ));
     }
-    let mut snapshot = match session::read_live(plan_type.clone()).await {
+    let mut snapshot = match session::read_live(account, plan_type.clone()).await {
         Ok(snapshot) => snapshot,
         // The session logs are the fallback, so their absence only ends the read when
         // nothing else answered either.
         Err(error) if reported.is_empty() => return Err(error),
         Err(_) => {
-            crate::log::write("claude session logs unreadable");
+            crate::log::write(format!("{} session logs unreadable", account.key()));
             LiveSnapshot {
                 plan_type,
                 limits: Vec::new(),
@@ -78,14 +67,17 @@ pub async fn read_live() -> Result<LiveSnapshot> {
         }
     };
     snapshot.limits = merge_windows(reported, snapshot.limits);
-    Ok(logged(snapshot))
+    Ok(logged(account, snapshot))
 }
 
-fn logged(snapshot: LiveSnapshot) -> LiveSnapshot {
+fn logged(account: Account, snapshot: LiveSnapshot) -> LiveSnapshot {
     for limit in &snapshot.limits {
         crate::log::write(format!(
-            "claude window {}: used {:?}% resets_at {:?}",
-            limit.label, limit.used_percent, limit.resets_at
+            "{} window {}: used {:?}% resets_at {:?}",
+            account.key(),
+            limit.label,
+            limit.used_percent,
+            limit.resets_at
         ));
     }
     snapshot

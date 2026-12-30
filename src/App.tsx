@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logActivity } from "./activity";
 import { watchAppSettings } from "./appSettings";
+import { AccountDot } from "./components/AccountDot";
 import { HistoryControls } from "./components/HistoryControls";
 import { ProviderSetup } from "./components/ProviderSetup";
 import { QuickPanel } from "./components/QuickPanel";
@@ -192,9 +193,6 @@ function Dashboard() {
     };
   }, [reload, readForSnapshot]);
 
-  const showClaudeSettings = workspace.providers.some(
-    (provider) => provider.provider === "claude" && !provider.remoteUsageOnly,
-  );
   const interfaceError = snapshotError ?? refreshError ?? eventError ?? diagnosticsError;
   // Every quota window on display right now, in the vocabulary the dismissed early-restart
   // notes are recorded in. Rewriting the record against these is what stops it growing:
@@ -247,7 +245,6 @@ function Dashboard() {
       </header>
       {tab === "settings" ? (
         <SettingsPage
-          showClaude={showClaudeSettings}
           diagnostics={diagnostics}
           providers={workspace.providers}
           interfaceError={interfaceError}
@@ -255,6 +252,7 @@ function Dashboard() {
       ) : tab === "sessions" ? (
         <SessionsPage
           usage={usage}
+          providers={workspace.providers}
           controls={
             <HistoryControls
               kicker="Sessions"
@@ -299,7 +297,10 @@ function Dashboard() {
             {quotaProviders.map((provider) => (
               <section key={provider.provider} className="provider-panel">
                 <header className="provider-panel-header">
-                  <h2>{provider.displayName}</h2>
+                  <h2>
+                    <AccountDot provider={provider.provider} providers={workspace.providers} />
+                    {provider.displayName}
+                  </h2>
                   <span style={{ color: statusColor(provider.compactStatus) }}>
                     {provider.compactStatus.label}
                   </span>

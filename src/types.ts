@@ -1,7 +1,7 @@
 export type Freshness = "fresh" | "stale" | "unavailable";
 
 /** Matches the Rust `ProviderKind`, which is also the database's provider key. */
-export type ProviderKey = "codex" | "claude";
+export type ProviderKey = "codex" | "claude" | `claude:${string}`;
 
 /**
  * Which history the dashboard is showing: one provider, or every provider counted
@@ -456,6 +456,8 @@ export interface TaskbarDisplay {
 export interface ProviderChoice {
   provider: ProviderKey;
   displayName: string;
+  /** What a Claude account alone is called, while another one shares the display. */
+  accountName: string | null;
 }
 
 export interface AppSettings {
@@ -484,6 +486,8 @@ export interface AppSettings {
    * and no surface draws it; their usage history is unaffected.
    */
   quotaDisabledProviders: string[];
+  /** What the user calls each Claude account, by provider key. */
+  accountNames: Record<string, string>;
   /** Folder whose aggregate-only usage files are exchanged with other devices. */
   sharedUsageFolder: string | null;
   /** The IANA zone chosen for every bucket and displayed time, or null to follow Windows. */

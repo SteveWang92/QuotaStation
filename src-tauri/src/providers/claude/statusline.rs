@@ -39,7 +39,9 @@ use crate::settings::{
 };
 use crate::summary::{QuotaSummary, QuotaWindow};
 
-use super::{FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, claude_home, timing::RequestTiming};
+use super::{
+    Account, FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, accounts, timing::RequestTiming,
+};
 
 /// The argument that turns this executable into the status-line command. It is deliberately
 /// specific: a stray argument must never be mistaken for a request to write to stdout
@@ -47,9 +49,10 @@ use super::{FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS, claude_home, timing::R
 pub const BRIDGE_ARG: &str = "--claude-statusline";
 
 /// Where the bridge leaves what it read, inside QuotaStation's own application data
-/// directory. Several Claude Code sessions can render a status line at once, so the file is
-/// replaced atomically rather than appended to.
-const CACHE_FILE: &str = "claude-status-line.json";
+/// directory: one file for each account, named by [`Account::file_name`]. Several Claude Code
+/// sessions can render a status line at once, so the file is replaced atomically rather than
+/// appended to.
+const CACHE_FILE: &str = "claude-status-line";
 
 /// A reading older than this describes windows that have long since restarted, so it is
 /// treated as absent rather than as very stale data.
@@ -226,15 +229,15 @@ struct Reading {
 /// A window whose restart has already passed is dropped rather than shown as expired: the
 /// session-log window covers the five-hour case, and a seven-day window that has restarted
 /// says nothing about the one now running.
-pub fn read_windows() -> Result<Vec<LimitWindow>> {
-    let Some(reading) = load_reading()? else { return Ok(Vec::new()) };
+pub fn read_windows(account: Account) -> Result<Vec<LimitWindow>> {
+    let Some(reading) = load_reading(account)? else { return Ok(Vec::new()) };
     windows_from(&reading, crate::clock::now().as_second())
 }
 
 /// The stored reading moved onto the trusted time by its age, or `None` while that age is
 /// unknown, which lasts until the bridge writes the next one.
-fn load_reading() -> Result<Option<Reading>> {
-    let Some(reading) = load_raw_reading()? else { return Ok(None) };
+fn load_reading(account: Account) -> Result<Option<Reading>> {
+    let Some(reading) = load_raw_reading(account)? else { return Ok(None) };
     let system_ms = jiff::Timestamp::now().as_millisecond();
     let Some(age_ms) = age_of(&reading, system_ms, crate::clock::monotonic_ms()) else {
         return Ok(None);
@@ -263,10 +266,10 @@ fn age_of(reading: &Reading, system_ms: i64, tick_ms: i64) -> Option<i64> {
     (clock_only && by_clock_ms >= -crate::clock::MOVE_TOLERANCE_MS).then_some(by_clock_ms)
 }
 
-/// When the bridge last recorded a reading, for the interface to explain how current the
-/// windows are.
-pub fn last_reading_at() -> Option<i64> {
-    load_reading().ok().flatten().map(|reading| reading.observed_at)
+/// When the bridge last recorded a reading of this account, for the interface to explain how
+/// current the windows are.
+fn last_reading_at(account: Account) -> Option<i64> {
+    load_reading(account).ok().flatten().map(|reading| reading.observed_at)
 }
 
 fn windows_from(reading: &Reading, now: i64) -> Result<Vec<LimitWindow>> {
@@ -333,8 +336,8 @@ fn window_from(
     }))
 }
 
-fn load_raw_reading() -> Result<Option<Reading>> {
-    let Some(path) = cache_path() else { return Ok(None) };
+fn load_raw_reading(account: Account) -> Result<Option<Reading>> {
+    let Some(path) = cache_path(account) else { return Ok(None) };
     let content = match std::fs::read_to_string(path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -348,8 +351,8 @@ fn load_raw_reading() -> Result<Option<Reading>> {
     Ok(Some(reading))
 }
 
-fn cache_path() -> Option<PathBuf> {
-    app_data_dir().map(|dir| dir.join(CACHE_FILE))
+fn cache_path(account: Account) -> Option<PathBuf> {
+    app_data_dir().map(|dir| dir.join(account.file_name(CACHE_FILE)))
 }
 
 /// QuotaStation's application data directory, resolved the same way Tauri resolves it, so
@@ -382,12 +385,14 @@ pub fn run_bridge_if_requested() -> bool {
     let mut payload = String::new();
     let _ = std::io::stdin().read_to_string(&mut payload);
     let input = serde_json::from_str::<StatusLineInput>(&payload).ok();
+    let account = accounts::current();
     let limits = input.as_ref().and_then(|input| input.rate_limits.as_ref());
     // This process has no console and no window, so the log is the only place it can say
     // whether Claude Code ran it and what the payload contained. Sizes and field presence
     // only: the payload also carries the session's own working context.
     crate::log::write(format!(
-        "status line bridge ran: {} bytes, {}",
+        "status line bridge ran for {}: {} bytes, {}",
+        account.key(),
         payload.len(),
         match (input.is_some(), limits) {
             (false, _) => "unparsed",
@@ -415,8 +420,8 @@ pub fn run_bridge_if_requested() -> bool {
         match windows_from(&reading, now) {
             // The line above already says the reading arrived, so only a failure to keep it
             // adds anything to that.
-            Ok(windows) if store_reading(&reading).is_ok() => {
-                if let Err(error) = super::reading_history::record(&windows, now) {
+            Ok(windows) if store_reading(account, &reading).is_ok() => {
+                if let Err(error) = super::reading_history::record(account, &windows, now) {
                     crate::log::write(format!("status line history not kept: {error:#}"));
                 }
             }
@@ -424,7 +429,7 @@ pub fn run_bridge_if_requested() -> bool {
             Err(_) => {
                 // Persist only the normalized quota subset, not the source payload. The
                 // running app can then report schema_incompatible and preserve its LKG.
-                let _ = store_reading(&reading);
+                let _ = store_reading(account, &reading);
                 crate::log::write("status line schema incompatible");
             }
         }
@@ -438,7 +443,7 @@ pub fn run_bridge_if_requested() -> bool {
         crate::log::write("status line reported no rate limits; the stored reading stands");
     }
     record_session(input.as_ref());
-    let line = status_line(&view_of(input.as_ref(), limits));
+    let line = status_line(&view_of(account, input.as_ref(), limits));
     // The line itself, because a status line that came out empty or wrong is the whole
     // complaint and Claude Code keeps no record of what it was handed. It carries the same
     // normalized quota vocabulary as every other line here and nothing from the session.
@@ -470,6 +475,7 @@ fn record_session(input: Option<&StatusLineInput>) {
 /// Reads the payload once into the shape the renderer draws from. Every field is optional
 /// in the payload and stays optional here: a missing one costs its column and nothing else.
 fn view_of<'a>(
+    account: Account,
     input: Option<&'a StatusLineInput>,
     limits: Option<&RateLimits>,
 ) -> StatusLineView<'a> {
@@ -576,7 +582,12 @@ fn view_of<'a>(
             .and_then(|pr| Some((pr.number?, pr.review_state.as_deref()))),
         session_cost_usd: cost.and_then(|cost| cost.total_cost_usd),
         today,
-        quotas: quota_segments(windows_from_payload(limits), summary, labels),
+        quotas: quota_segments(
+            ProviderKind::Claude(account),
+            windows_from_payload(limits),
+            summary,
+            labels,
+        ),
         layout,
         width: terminal_width(),
         now,
@@ -744,7 +755,8 @@ struct StatusLineView<'a> {
     quota_age: Option<i64>,
     /// Today's tokens across every provider, and their API-equivalent cost when known.
     today: Option<(u64, Option<f64>)>,
-    /// One entry per provider that has something to report.
+    /// One entry per provider that has something to report, the account the line is rendered
+    /// for first.
     quotas: Vec<QuotaSegment>,
     layout: StatusLineLayout,
     /// The columns a line may fill before Claude Code cuts it off, or `None` when nothing
@@ -754,7 +766,8 @@ struct StatusLineView<'a> {
 }
 
 struct QuotaSegment {
-    /// The layout's name for this provider's segment.
+    /// The layout's name for this provider's segment, which every account of one client
+    /// shares.
     id: String,
     label: String,
     /// Whether this is the client the line is being rendered inside. Only its own quota can
@@ -1073,13 +1086,18 @@ fn status_line(view: &StatusLineView) -> String {
                 None => format!("today {}", tokens_short(tokens)),
             }),
             quota => {
-                quotas.iter().find(|(segment, _)| segment.id == quota).map(|(segment, windows)| {
-                    if several || !segment.own {
-                        format!("{} {windows}", segment.label)
-                    } else {
-                        windows.clone()
-                    }
-                })
+                let accounts: Vec<String> = quotas
+                    .iter()
+                    .filter(|(segment, _)| segment.id == quota)
+                    .map(|(segment, windows)| {
+                        if several || !segment.own {
+                            format!("{} {windows}", segment.label)
+                        } else {
+                            windows.clone()
+                        }
+                    })
+                    .collect();
+                (!accounts.is_empty()).then(|| accounts.join(between))
             }
         }
     };
@@ -1151,30 +1169,30 @@ fn windows_from_payload(limits: Option<&RateLimits>) -> Vec<QuotaWindow> {
     .collect()
 }
 
-/// Every provider's quota, this client's first.
+/// Every provider's quota, that of `own`, the account the line is rendered for, first.
 ///
-/// Claude's own windows come from the payload when it carried them, because those describe
+/// Its windows come from the payload when it carried them, because those describe
 /// this turn while the summary describes the last refresh. Everything else can only come
 /// from the summary, and an absent or stale summary simply leaves those providers out —
 /// the row says less rather than saying something no longer true.
 fn quota_segments(
+    own: ProviderKind,
     payload_windows: Vec<QuotaWindow>,
     summary: Option<QuotaSummary>,
     labels: ProviderLabelStyle,
 ) -> Vec<QuotaSegment> {
     let name = |provider: &crate::summary::ProviderQuota| summary_name(provider, labels);
-    let own_id = quota_segment_id(ProviderKind::Claude);
+    let own_id = quota_segment_id(own);
     let mut recorded = summary.map(|summary| summary.providers).unwrap_or_default();
-    let claude =
-        recorded.iter().position(|provider| provider.provider == ProviderKind::Claude.key());
+    let recorded_own = recorded.iter().position(|provider| provider.provider == own.key());
     let mut segments = Vec::new();
-    match (payload_windows.is_empty(), claude) {
+    match (payload_windows.is_empty(), recorded_own) {
         (false, index) => {
             let label = index
                 .map(|index| name(&recorded.remove(index)))
                 // The application has never recorded this provider, so the name has to come
                 // from the one place that always knows it.
-                .unwrap_or_else(|| provider_label(ProviderKind::Claude, labels));
+                .unwrap_or_else(|| provider_label(own, labels));
             segments.push(QuotaSegment { id: own_id, label, own: true, windows: payload_windows });
         }
         (true, Some(index)) => {
@@ -1189,7 +1207,7 @@ fn quota_segments(
         (true, None) => {}
     }
     segments.extend(recorded.into_iter().map(|provider| QuotaSegment {
-        id: format!("quota:{}", provider.provider),
+        id: ProviderKind::parse(&provider.provider).map(quota_segment_id).unwrap_or_default(),
         label: name(&provider),
         own: false,
         windows: provider.windows,
@@ -1215,13 +1233,13 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
         resets_at: Some(now + minutes_left * 60),
         window_minutes: Some(window_minutes),
     };
-    let samples = ProviderKind::ALL.into_iter().map(|kind| QuotaSegment {
+    let samples = ProviderKind::CLIENTS.into_iter().map(|kind| QuotaSegment {
         id: quota_segment_id(kind),
         label: provider_label(kind, labels),
-        own: kind == ProviderKind::Claude,
+        own: kind == ProviderKind::CLAUDE,
         // Readings chosen to show every colour and both pace markers.
         windows: match kind {
-            ProviderKind::Claude => vec![
+            ProviderKind::Claude(_) => vec![
                 window("5h", 42.0, 150, FIVE_HOUR_WINDOW_MINS),
                 window("7d", 18.0, 5 * 1_440, SEVEN_DAY_WINDOW_MINS),
             ],
@@ -1282,8 +1300,8 @@ pub fn preview(layout: StatusLineLayout, labels: ProviderLabelStyle) -> String {
     })
 }
 
-fn store_reading(reading: &Reading) -> Result<()> {
-    let path = cache_path().context("resolve the application data directory")?;
+fn store_reading(account: Account, reading: &Reading) -> Result<()> {
+    let path = cache_path(account).context("resolve the application data directory")?;
     // Concurrent Claude Code sessions render status lines independently, so a reader must
     // never see a half-written reading.
     crate::fs_atomic::write(&path, serde_json::to_string(reading)?)
@@ -1306,27 +1324,28 @@ pub struct BridgeStatus {
     pub desktop_only_sessions: bool,
 }
 
-/// Whether the status line Claude Code runs is QuotaStation's own.
+/// Whether the status line this account's Claude Code runs is QuotaStation's own.
 ///
 /// [`bridge_status`] answers this too, but it also scans the session logs for the
 /// interface's sake; the uninstall path wants the one fact and none of that work.
-pub fn installed() -> bool {
-    configured_command().as_deref().is_some_and(is_bridge_command)
+pub fn installed(account: Account) -> bool {
+    configured_command(account).as_deref().is_some_and(is_bridge_command)
 }
 
-pub fn bridge_status() -> BridgeStatus {
-    let configured = configured_command();
+pub fn bridge_status(account: Account) -> BridgeStatus {
+    let configured = configured_command(account);
     let ours = configured.as_deref().is_some_and(is_bridge_command);
     BridgeStatus {
         installed: ours,
         has_foreign_command: configured.is_some() && !ours,
-        last_reading_at: last_reading_at(),
-        desktop_only_sessions: super::sessions::live_sessions().desktop_only(),
+        last_reading_at: last_reading_at(account),
+        desktop_only_sessions: super::sessions::live_sessions(account).desktop_only(),
     }
 }
 
-pub(super) fn settings_path() -> Result<PathBuf> {
-    Ok(claude_home()
+pub(super) fn settings_path(account: Account) -> Result<PathBuf> {
+    Ok(account
+        .home()
         .context("locate the Claude Code configuration directory")?
         .join("settings.json"))
 }
@@ -1353,8 +1372,8 @@ pub(super) fn load_settings_with_source(
     Ok((settings, Some(source)))
 }
 
-fn configured_command() -> Option<String> {
-    command_in(&load_settings(&settings_path().ok()?).ok()?)
+fn configured_command(account: Account) -> Option<String> {
+    command_in(&load_settings(&settings_path(account).ok()?).ok()?)
 }
 
 fn command_in(settings: &serde_json::Value) -> Option<String> {
@@ -1372,16 +1391,16 @@ pub fn bridge_command() -> Result<String> {
     Ok(format!("\"{}\" {BRIDGE_ARG}", executable.display()))
 }
 
-/// Registers QuotaStation as Claude Code's status-line command, leaving every other setting
+/// Registers QuotaStation as this account's status-line command, leaving every other setting
 /// as it was. A status line belonging to something else is never replaced.
-pub fn install() -> Result<()> {
-    install_into(&settings_path()?, &bridge_command()?)
+pub fn install(account: Account) -> Result<()> {
+    install_into(&settings_path(account)?, &bridge_command()?)
 }
 
 /// Removes the status line again, and only ever the one QuotaStation installed.
-pub fn remove() -> Result<()> {
-    remove_from(&settings_path()?)?;
-    if let Some(cache) = cache_path() {
+pub fn remove(account: Account) -> Result<()> {
+    remove_from(&settings_path(account)?)?;
+    if let Some(cache) = cache_path(account) {
         let _ = std::fs::remove_file(cache);
     }
     Ok(())
@@ -1758,6 +1777,37 @@ mod tests {
             }],
         ));
         assert_eq!(line, "Opus", "no second row at all");
+    }
+
+    #[test]
+    fn the_account_the_line_is_rendered_for_comes_before_the_other_one() {
+        let recorded = |provider: &str, label: &str, used| crate::summary::ProviderQuota {
+            provider: provider.to_string(),
+            short_name: label.to_string(),
+            display_name: label.to_string(),
+            windows: vec![window("5h", used, Some(3_600))],
+            today_tokens: 0,
+            api_equivalent_cost_usd: None,
+            week_tokens: 0,
+            week_cost_usd: None,
+            last_reset: None,
+            earned_reset_count: None,
+        };
+        let summary = QuotaSummary {
+            schema: 1,
+            generated_at: NOW,
+            providers: vec![recorded("claude", "PRS", 10.0), recorded("claude:work", "WRK", 20.0)],
+        };
+        let quotas = quota_segments(
+            ProviderKind::parse("claude:work").expect("an account"),
+            vec![window("5h", 30.0, Some(3_600))],
+            Some(summary),
+            ProviderLabelStyle::Short,
+        );
+        assert_eq!(
+            plain(&status_line(&view(None, quotas))),
+            "WRK 5h 30% (1h00m) | PRS 5h 10% (1h00m)"
+        );
     }
 
     /// Claude Code hands out no rate limits on an API-key sign-in, and the application may

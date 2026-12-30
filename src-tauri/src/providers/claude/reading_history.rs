@@ -19,9 +19,10 @@ use serde::{Deserialize, Serialize};
 use crate::domain::{LimitKind, LimitWindow};
 use crate::resets::WindowObservation;
 
-use super::FIVE_HOUR_WINDOW_MINS;
+use super::{Account, FIVE_HOUR_WINDOW_MINS};
 
-const HISTORY_FILE: &str = "claude-status-line-history.json";
+/// One file for each account, named by [`Account::file_name`].
+const HISTORY_FILE: &str = "claude-status-line-history";
 
 /// The version of the file this build writes. A reader skips a newer file rather than
 /// replaying readings it may misread.
@@ -56,14 +57,15 @@ struct Reading {
     resets_at: i64,
 }
 
-fn history_path() -> Option<PathBuf> {
-    super::statusline::app_data_dir().map(|dir| dir.join(HISTORY_FILE))
+fn history_path(account: Account) -> Option<PathBuf> {
+    super::statusline::app_data_dir().map(|dir| dir.join(account.file_name(HISTORY_FILE)))
 }
 
-/// Adds the bridge's latest windows to the record. Called by the bridge with the windows it
-/// has just stored; a failure costs one reading of a record the next render adds to again.
-pub(super) fn record(windows: &[LimitWindow], now: i64) -> Result<()> {
-    let path = history_path().context("resolve the application data directory")?;
+/// Adds the bridge's latest windows to the account's record. Called by the bridge with the
+/// windows it has just stored; a failure costs one reading of a record the next render adds
+/// to again.
+pub(super) fn record(account: Account, windows: &[LimitWindow], now: i64) -> Result<()> {
+    let path = history_path(account).context("resolve the application data directory")?;
     let mut history = match load(&path)? {
         Some(history) if history.format_version > FORMAT_VERSION => return Ok(()),
         Some(history) => history,
@@ -150,8 +152,8 @@ fn load(path: &std::path::Path) -> Result<Option<History>> {
 }
 
 /// Every kept reading observed on or after `since`, oldest first, for the restart backfill.
-pub fn read_observations(since: Option<i64>) -> Result<Vec<WindowObservation>> {
-    let Some(path) = history_path() else { return Ok(Vec::new()) };
+pub fn read_observations(account: Account, since: Option<i64>) -> Result<Vec<WindowObservation>> {
+    let Some(path) = history_path(account) else { return Ok(Vec::new()) };
     let Some(history) = load(&path)? else { return Ok(Vec::new()) };
     anyhow::ensure!(
         history.format_version <= FORMAT_VERSION,

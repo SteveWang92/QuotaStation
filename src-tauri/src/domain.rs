@@ -691,7 +691,7 @@ mod tests {
                 pace: PaceLevel::OnTrack,
             }],
             last_live_success_at: Some(now.to_string()),
-            ..ProviderSnapshot::new(ProviderKind::Claude)
+            ..ProviderSnapshot::new(ProviderKind::CLAUDE)
         };
         snapshot.resolve_derived_state();
         assert_eq!(snapshot.freshness, Freshness::Stale);
@@ -700,7 +700,7 @@ mod tests {
 
     #[test]
     fn each_window_is_coloured_by_its_own_reading_not_the_providers() {
-        let mut snapshot = provider_snapshot(ProviderKind::Claude, 92.0);
+        let mut snapshot = provider_snapshot(ProviderKind::CLAUDE, 92.0);
         snapshot.limits.push(LimitWindow {
             kind: LimitKind::Secondary,
             label: "Weekly window".to_string(),

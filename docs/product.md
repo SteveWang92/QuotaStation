@@ -343,6 +343,19 @@ window: the session logs as the always-on base and the status-line bridge above 
 per account with Claude Code's own usage display, so it answers `429`. QuotaStation sends nothing to
 Anthropic and reads Claude Code's sign-in file only for the plan name.
 
+Several Claude accounts are used at once, so each is a provider of its own:
+
+- An account is its configuration directory. Signing in to another account in the same directory
+  continues the same history: the logs carry nothing that tells two sign-ins apart.
+- Accounts are found by directory name (`~/.claude-<name>`), and nothing about the sign-in is
+  read to identify them. A directory elsewhere is not found.
+- Tokens and costs of several accounts are added together under All. Quota percentages never
+  are, because each is a share of a different allowance.
+- An account's name, colour and per-account controls appear only beside another account.
+- The status line shows the account it runs in first, from its own payload, and the others from
+  the quota summary. One layout serves them all.
+- Names are kept in this computer's settings and never shared.
+
 Deliberate Claude limits:
 
 - The log-derived path reports only the five-hour window, without a percentage.

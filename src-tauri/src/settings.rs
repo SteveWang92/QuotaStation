@@ -4,9 +4,14 @@
 //! preferences it obeys cannot live in the running application's state. They live in one
 //! file, which the application writes and both processes read.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
+
+use crate::providers::{ProviderKind, claude::Account};
 
 const SETTINGS_FILE: &str = "settings.json";
 
@@ -148,8 +153,10 @@ const SEGMENTS: [(&str, u8); 28] = [
 const ON_BY_DEFAULT: [&str; 8] =
     ["model", "mode", "directory", "branch", "pullRequest", "context", "cache", "sessionCost"];
 
-pub fn quota_segment_id(provider: crate::providers::ProviderKind) -> String {
-    format!("quota:{}", provider.key())
+/// The segment a provider's quota is drawn in. Every account of one client shares its
+/// segment, so the layout is the same whichever accounts a computer has.
+pub fn quota_segment_id(provider: ProviderKind) -> String {
+    format!("quota:{}", provider.client().key())
 }
 
 impl Default for StatusLineLayout {
@@ -163,7 +170,6 @@ impl StatusLineLayout {
     /// line: the session on two rows and every provider's quota on the third. Without the
     /// detail only the model and the quota are left, on one row.
     pub(crate) fn legacy(extra_details: bool, other_providers: bool) -> Self {
-        use crate::providers::ProviderKind;
         let placed = |(id, row): &(&str, u8)| SegmentPlacement {
             id: id.to_string(),
             enabled: (extra_details || *id == "model") && ON_BY_DEFAULT.contains(id),
@@ -172,11 +178,11 @@ impl StatusLineLayout {
         let session = SEGMENTS.iter().filter(|(_, row)| *row < STATUS_LINE_ROWS).map(placed);
         let counted = SEGMENTS.iter().filter(|(_, row)| *row == STATUS_LINE_ROWS).map(placed);
         // This client's own quota first, as it always has been.
-        let providers = std::iter::once(ProviderKind::Claude)
-            .chain(ProviderKind::ALL.into_iter().filter(|kind| *kind != ProviderKind::Claude));
+        let providers = std::iter::once(ProviderKind::CLAUDE)
+            .chain(ProviderKind::CLIENTS.into_iter().filter(|kind| *kind != ProviderKind::CLAUDE));
         let quotas = providers.map(|kind| SegmentPlacement {
             id: quota_segment_id(kind),
-            enabled: other_providers || kind == ProviderKind::Claude,
+            enabled: other_providers || kind == ProviderKind::CLAUDE,
             row: if extra_details { STATUS_LINE_ROWS } else { 1 },
         });
         Self {
@@ -264,6 +270,10 @@ pub struct AppSettings {
     /// other preference in it.
     #[serde(default)]
     pub quota_disabled_providers: Vec<String>,
+    /// What the user calls each Claude account, by [`ProviderKind::key`]. One not named here
+    /// goes by [`Account::default_name`].
+    #[serde(default)]
+    pub account_names: BTreeMap<String, String>,
     /// The folder this machine's aggregates are written to and the other machines' are
     /// read from — whatever folder a sync client already keeps in step. Unset is the
     /// ordinary single-machine case, where nothing is exported or read.
@@ -281,6 +291,46 @@ pub struct AppSettings {
     /// the same reason.
     #[serde(default)]
     pub auto_update_pricing: bool,
+}
+
+impl AppSettings {
+    pub fn account_name(&self, account: Account) -> String {
+        self.account_names
+            .get(account.key())
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| account.default_name(), str::to_string)
+    }
+
+    /// A provider's full and short name beside the other providers `shown` with it. Claude
+    /// Code goes by its account's name only while there is another account to tell it from.
+    pub fn names_of(&self, provider: ProviderKind, shown: &[ProviderKind]) -> (String, String) {
+        let accounts = shown.iter().filter(|kind| kind.client() == ProviderKind::CLAUDE).count();
+        match provider {
+            ProviderKind::Claude(account) if accounts > 1 => {
+                let name = self.account_name(account);
+                (format!("Claude {name}"), short_account_name(&name))
+            }
+            _ => (provider.display_name().to_string(), provider.short_name().to_string()),
+        }
+    }
+}
+
+/// An account's name in the three characters [`ProviderKind::short_name`] has: its first
+/// letter and the consonants after it, as `CDX` is of Codex, or its first three letters where
+/// it has too few.
+fn short_account_name(name: &str) -> String {
+    let letters: Vec<char> = name.chars().filter(|letter| letter.is_alphanumeric()).collect();
+    let mut short: Vec<char> = letters
+        .iter()
+        .enumerate()
+        .filter(|(index, letter)| *index == 0 || !"aeiouAEIOU".contains(**letter))
+        .map(|(_, letter)| *letter)
+        .collect();
+    if short.len() < 3 {
+        short = letters;
+    }
+    short.into_iter().take(3).collect::<String>().to_uppercase()
 }
 
 /// A fresh identity for this machine.
@@ -319,6 +369,7 @@ impl Default for AppSettings {
             device_name: None,
             dismissed_reset_notices: Vec::new(),
             quota_disabled_providers: Vec::new(),
+            account_names: BTreeMap::new(),
             shared_usage_folder: None,
             time_zone: None,
             clock_check: false,
@@ -564,11 +615,32 @@ mod tests {
             device_name: Some("Workshop".to_string()),
             dismissed_reset_notices: vec!["codex:primary:1781654400".to_string()],
             quota_disabled_providers: vec!["codex".to_string()],
+            account_names: BTreeMap::from([("claude:work".to_string(), "Office".to_string())]),
             shared_usage_folder: Some("D:\\Sync\\QuotaStation".to_string()),
             time_zone: Some("Europe/London".to_string()),
             clock_check: true,
             auto_update_pricing: true,
         }
+    }
+
+    #[test]
+    fn a_claude_account_is_named_only_beside_another_one() {
+        let work = ProviderKind::parse("claude:work").expect("an account");
+        let named = |names: (&str, &str)| (names.0.to_string(), names.1.to_string());
+        let mut settings = AppSettings::default();
+        let one = [ProviderKind::Codex, ProviderKind::CLAUDE];
+        assert_eq!(settings.names_of(ProviderKind::CLAUDE, &one), named(("Claude Code", "CLD")));
+
+        let two = [ProviderKind::Codex, ProviderKind::CLAUDE, work];
+        assert_eq!(settings.names_of(ProviderKind::Codex, &two), named(("Codex", "CDX")));
+        assert_eq!(
+            settings.names_of(ProviderKind::CLAUDE, &two),
+            named(("Claude Personal", "PRS"))
+        );
+        assert_eq!(settings.names_of(work, &two), named(("Claude Work", "WRK")));
+
+        settings.account_names.insert(work.key().to_string(), "Joe".to_string());
+        assert_eq!(settings.names_of(work, &two), named(("Claude Joe", "JOE")));
     }
 
     #[test]

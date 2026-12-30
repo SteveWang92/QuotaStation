@@ -1,10 +1,69 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { saveAppSettings, useAppSettings } from "../appSettings";
 import { errorMessage } from "../errors";
 import { formatResetTimestamp } from "../format";
-import type { ClaudeStatusLineStatus } from "../types";
+import type { ClaudeStatusLineStatus, ProviderSnapshot } from "../types";
 import { StatusLineLayoutEditor } from "./StatusLineLayoutEditor";
+
+/** An account by the name the display tells it apart by, or the plain one where it is alone. */
+function accountLabel(account: ProviderSnapshot): string {
+  return account.displayName === "Claude Code" ? "Claude" : account.displayName;
+}
+
+/**
+ * The status line of every Claude account on this machine: each is installed on its own, and
+ * all of them draw the one layout.
+ */
+export function ClaudeStatusLine({ accounts }: { accounts: ProviderSnapshot[] }) {
+  const { settings } = useAppSettings();
+  const [installed, setInstalled] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const report = useCallback((provider: string, value: boolean) => {
+    setInstalled((current) => ({ ...current, [provider]: value }));
+  }, []);
+
+  const change = useCallback(async (patch: Parameters<typeof saveAppSettings>[0]) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await saveAppSettings(patch);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const layout =
+    settings && accounts.some((account) => installed[account.provider]) ? (
+      <>
+        {error ? <p className="provider-consent-error">{error}</p> : null}
+        <StatusLineLayoutEditor settings={settings} disabled={saving} onChange={change} />
+      </>
+    ) : null;
+
+  return (
+    <>
+      {accounts.map((account) => (
+        <StatusLineSource key={account.provider} account={account} onInstalled={report}>
+          {accounts.length === 1 ? layout : null}
+        </StatusLineSource>
+      ))}
+      {accounts.length > 1 && layout ? (
+        <section className="provider-consent" aria-label="Claude Code status line layout">
+          <div className="provider-consent-body">
+            <h2>Status line layout</h2>
+            <p>Every account draws the same line, with its own quota before the others'.</p>
+            {layout}
+          </div>
+        </section>
+      ) : null}
+    </>
+  );
+}
 
 /**
  * Registering QuotaStation as Claude Code's status line is the only way to see the
@@ -15,49 +74,59 @@ import { StatusLineLayoutEditor } from "./StatusLineLayoutEditor";
  * file, so it is never installed without being asked for — and the asking happens in the
  * confirmation below rather than in a paragraph nobody finishes reading.
  */
-export function ClaudeStatusLine() {
+function StatusLineSource({
+  account,
+  onInstalled,
+  children,
+}: {
+  account: ProviderSnapshot;
+  onInstalled: (provider: string, installed: boolean) => void;
+  /** The layout, where it belongs to this account alone. */
+  children: ReactNode;
+}) {
+  const { provider } = account;
+  const name = accountLabel(account);
   const [status, setStatus] = useState<ClaudeStatusLineStatus | null>(null);
-  const { settings } = useAppSettings();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
-    void invoke<ClaudeStatusLineStatus>("get_claude_status_line").then(setStatus);
-  }, []);
+    void invoke<ClaudeStatusLineStatus>("get_claude_status_line", { provider }).then(setStatus);
+  }, [provider]);
 
-  const setInstalled = useCallback(async (installed: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setStatus(await invoke<ClaudeStatusLineStatus>("set_claude_status_line", { installed }));
-      setConfirming(false);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const installed = status?.installed;
+  useEffect(() => {
+    if (installed !== undefined) onInstalled(provider, installed);
+  }, [provider, installed, onInstalled]);
 
-  const change = useCallback(async (patch: Parameters<typeof saveAppSettings>[0]) => {
-    setSavingSettings(true);
-    setError(null);
-    try {
-      await saveAppSettings(patch);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setSavingSettings(false);
-    }
-  }, []);
+  const setInstalled = useCallback(
+    async (wanted: boolean) => {
+      setBusy(true);
+      setError(null);
+      try {
+        setStatus(
+          await invoke<ClaudeStatusLineStatus>("set_claude_status_line", {
+            provider,
+            installed: wanted,
+          }),
+        );
+        setConfirming(false);
+      } catch (cause) {
+        setError(errorMessage(cause));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [provider],
+  );
 
   if (!status) return null;
 
   return (
-    <section className="provider-consent" aria-label="Claude Code status line quota source">
+    <section className="provider-consent" aria-label={`${name} status line quota source`}>
       <div className="provider-consent-body">
-        <h2>Read Claude quota from Claude Code</h2>
+        <h2>Read {name} quota from Claude Code</h2>
         {status.installed ? (
           <p>
             Installed.{" "}
@@ -88,9 +157,7 @@ export function ClaudeStatusLine() {
           </p>
         ) : null}
         {error ? <p className="provider-consent-error">{error}</p> : null}
-        {status.installed && settings ? (
-          <StatusLineLayoutEditor settings={settings} disabled={savingSettings} onChange={change} />
-        ) : null}
+        {children}
       </div>
       <button
         type="button"
@@ -115,35 +182,41 @@ export function ClaudeStatusLine() {
  * ordinary Windows ones, so a long turn finishes in silence and is found by going back to
  * look. Claude Code will however run a command when the agent stops, which is enough.
  */
-export function ClaudeFinishedNotifications() {
+export function ClaudeFinishedNotifications({ account }: { account: ProviderSnapshot }) {
+  const { provider, displayName } = account;
   const [installed, setInstalled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void invoke<boolean>("get_claude_notifications").then(setInstalled);
-  }, []);
+    void invoke<boolean>("get_claude_notifications", { provider }).then(setInstalled);
+  }, [provider]);
 
-  const change = useCallback(async (wanted: boolean) => {
-    setBusy(true);
-    setInstalled(wanted);
-    setError(null);
-    try {
-      setInstalled(await invoke<boolean>("set_claude_notifications", { installed: wanted }));
-    } catch (cause) {
-      setError(errorMessage(cause));
-      setInstalled(!wanted);
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const change = useCallback(
+    async (wanted: boolean) => {
+      setBusy(true);
+      setInstalled(wanted);
+      setError(null);
+      try {
+        setInstalled(
+          await invoke<boolean>("set_claude_notifications", { provider, installed: wanted }),
+        );
+      } catch (cause) {
+        setError(errorMessage(cause));
+        setInstalled(!wanted);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [provider],
+  );
 
   if (installed === null) return null;
 
   return (
-    <section className="provider-consent" aria-label="Claude Code completion notifications">
+    <section className="provider-consent" aria-label={`${displayName} completion notifications`}>
       <div className="provider-consent-body">
-        <h2>Notify me when Claude Code finishes</h2>
+        <h2>Notify me when {displayName} finishes</h2>
         <p>
           A desktop notification when a turn ends, so a long one can be left running. This adds a{" "}
           <code>Stop</code> hook to Claude Code's settings and leaves every other hook alone. No

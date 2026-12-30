@@ -29,7 +29,8 @@ use quotastation_lib::{
     demo,
     domain::{
         Freshness, HistoryDay, HistoryHour, HistorySnapshot, LimitKind, LimitWindow, LiveSnapshot,
-        ModelUsage, ModelUsageRow, PaceLevel, QuotaLevel, TokenUsage, WindowSource,
+        ModelUsage, ModelUsageRow, PaceLevel, QuotaLevel, SessionCost, SessionModelCost,
+        TokenUsage, WindowSource,
     },
     providers::ProviderKind,
     settings,
@@ -78,30 +79,58 @@ struct Profile {
     weekday_tokens: f64,
     /// Where the five-hour and weekly windows stand when the screenshot is taken.
     headline: (f64, f64),
+    /// What its sessions are called, and the project they all ran in.
+    sessions: &'static [&'static str],
+    project: &'static str,
 }
 
-const PROFILES: [Profile; 2] = [
-    Profile {
-        provider: ProviderKind::Codex,
-        plan: "pro",
-        models: &[
-            ("gpt-5.1-codex", 0.82, [1.25, 0.125, 10.0]),
-            ("gpt-5.1-codex-mini", 0.18, [0.25, 0.025, 2.0]),
-        ],
-        weekday_tokens: 4_100_000.0,
-        headline: (68.0, 41.0),
-    },
-    Profile {
-        provider: ProviderKind::Claude,
-        plan: "max",
-        models: &[
-            ("claude-sonnet-5", 0.71, [3.0, 0.3, 15.0]),
-            ("claude-opus-5", 0.29, [5.0, 0.5, 25.0]),
-        ],
-        weekday_tokens: 2_600_000.0,
-        headline: (24.0, 79.0),
-    },
-];
+/// One profile for each provider a demonstration shows, so the two cannot disagree about
+/// which those are.
+fn profiles() -> Vec<Profile> {
+    demo::providers()
+        .into_iter()
+        .map(|provider| match provider {
+            ProviderKind::Codex => Profile {
+                provider,
+                plan: "pro",
+                models: &[
+                    ("gpt-5.1-codex", 0.82, [1.25, 0.125, 10.0]),
+                    ("gpt-5.1-codex-mini", 0.18, [0.25, 0.025, 2.0]),
+                ],
+                weekday_tokens: 4_100_000.0,
+                headline: (68.0, 41.0),
+                sessions: &["Tidy the build scripts", "Speed up the importer"],
+                project: "toolbox",
+            },
+            ProviderKind::CLAUDE => Profile {
+                provider,
+                plan: "max",
+                models: &[
+                    ("claude-sonnet-5", 0.71, [3.0, 0.3, 15.0]),
+                    ("claude-opus-5", 0.29, [5.0, 0.5, 25.0]),
+                ],
+                weekday_tokens: 2_600_000.0,
+                headline: (24.0, 79.0),
+                sessions: &["Plan the recipe search", "Fix the shopping list order"],
+                project: "cookbook",
+            },
+            // The second account: another plan, a lighter week and a fuller five-hour window,
+            // so nothing it shows can be mistaken for the first one's.
+            ProviderKind::Claude(_) => Profile {
+                provider,
+                plan: "team",
+                models: &[
+                    ("claude-opus-5", 0.64, [5.0, 0.5, 25.0]),
+                    ("claude-haiku-4-5", 0.36, [1.0, 0.1, 5.0]),
+                ],
+                weekday_tokens: 1_500_000.0,
+                headline: (91.0, 33.0),
+                sessions: &["Review the invoice export", "Add a stock report"],
+                project: "storefront",
+            },
+        })
+        .collect()
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -125,9 +154,10 @@ async fn main() -> Result<()> {
 
     let now = Zoned::now();
     let timezone = now.time_zone().iana_name().unwrap_or("UTC").to_string();
-    for profile in &PROFILES {
+    for profile in &profiles() {
         seed_quota(&storage, profile, &now).await?;
         seed_usage(&storage, profile, &now, &timezone).await?;
+        seed_sessions(&storage, profile, &now).await?;
     }
 
     println!("seeded {}", database_path.display());
@@ -306,7 +336,7 @@ async fn seed_usage(
     now: &Zoned,
     timezone: &str,
 ) -> Result<()> {
-    let mut rng = Rng::new(profile.provider.display_name());
+    let mut rng = Rng::new(&format!("{} usage", profile.provider.key()));
     let today = now.date();
     let mut days = Vec::new();
     let mut hours = Vec::new();
@@ -354,6 +384,48 @@ async fn seed_usage(
     let history = HistorySnapshot { days, hours };
     let observed_at = stamp(now.timestamp().as_second())?;
     storage.save_history(profile.provider, &history, timezone, &observed_at).await
+}
+
+/// Writes one session for each day of the fortnight, the newest an hour old. Only Claude Code
+/// accounts a session itself, so only its sessions have a figure to compare the estimate with.
+async fn seed_sessions(storage: &Storage, profile: &Profile, now: &Zoned) -> Result<()> {
+    let mut rng = Rng::new(&format!("{} sessions", profile.provider.key()));
+    let newest = now.timestamp().as_second() - 3_600;
+    let mut sessions = Vec::new();
+    for (index, title) in (0..OBSERVED_DAYS).zip(profile.sessions.iter().cycle()) {
+        let rows = model_rows(profile, rng.between(200_000.0, 2_000_000.0), &mut rng);
+        let day = history_day(now.date(), rows);
+        let duration_ms = rng.between(300_000.0, 7_200_000.0) as i64;
+        let reported = matches!(profile.provider, ProviderKind::Claude(_));
+        sessions.push(SessionCost {
+            session_id: format!("demo-{}-{index:02}", profile.provider.key()),
+            provider: profile.provider,
+            title: Some((*title).to_string()),
+            project: Some(profile.project.to_string()),
+            session_started_at: stamp(newest - index * 86_400)?,
+            duration_ms,
+            computed_cost_usd: day.cost_usd,
+            independent: true,
+            reported_cost_usd: reported.then(|| day.cost_usd * rng.between(0.97, 1.03)),
+            reported_complete: reported.then_some(true),
+            api_duration_ms: reported.then_some(duration_ms / 3),
+            lines_added: reported.then(|| rng.between(10.0, 600.0) as i64),
+            lines_removed: reported.then(|| rng.between(0.0, 200.0) as i64),
+            usage: day.usage,
+            models: day.model_rows.iter().map(|row| row.model.clone()).collect(),
+            model_costs: day
+                .model_rows
+                .iter()
+                .map(|row| SessionModelCost {
+                    model: row.model.clone(),
+                    tokens: row.total,
+                    cost_usd: row.cost_usd,
+                })
+                .collect(),
+        });
+    }
+    let observed_at = stamp(now.timestamp().as_second())?;
+    storage.save_session_costs(profile.provider, &sessions, &observed_at).await
 }
 
 /// Splits a bucket's tokens across the provider's models and prices each share.

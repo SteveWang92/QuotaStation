@@ -23,6 +23,7 @@ const STORED: AppSettings = {
   deviceName: "Workshop",
   dismissedResetNotices: ["codex:primary:1800000000"],
   quotaDisabledProviders: [],
+  accountNames: {},
   sharedUsageFolder: null,
   timeZone: null,
   resolvedTimeZone: "UTC",

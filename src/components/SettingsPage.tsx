@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DiagnosticsSnapshot, ProviderSnapshot } from "../types";
 import { AboutPanel } from "./AboutPanel";
+import { isClaude } from "./AccountDot";
 import { ClaudeFinishedNotifications, ClaudeStatusLine } from "./ClaudeStatusLine";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { GeneralSettings } from "./GeneralSettings";
@@ -9,8 +10,6 @@ import { QuotaNotifications } from "./QuotaNotifications";
 import { ResetHistoryPanel } from "./ResetHistoryPanel";
 
 interface SettingsPageProps {
-  /** Whether Claude Code left anything on this machine; its settings are pointless if not. */
-  showClaude: boolean;
   diagnostics: DiagnosticsSnapshot;
   providers: ProviderSnapshot[];
   interfaceError: string | null;
@@ -35,14 +34,13 @@ const SECTIONS = [
  * hidden from a search of the page or from scrolling past it. The tray menu keeps only what
  * has to work with no window open, so no preference has two homes.
  */
-export function SettingsPage({
-  showClaude,
-  diagnostics,
-  providers,
-  interfaceError,
-}: SettingsPageProps) {
+export function SettingsPage({ diagnostics, providers, interfaceError }: SettingsPageProps) {
   const [active, setActive] = useState<string>(SECTIONS[0].id);
   const body = useRef<HTMLDivElement | null>(null);
+  // The Claude accounts signed in on this machine, which are the only ones to set up here.
+  const accounts = providers.filter(
+    (provider) => isClaude(provider.provider) && !provider.remoteUsageOnly,
+  );
 
   useEffect(() => {
     const root = body.current;
@@ -97,12 +95,14 @@ export function SettingsPage({
         <section id="notifications" aria-label="Notifications">
           <h3 className="settings-section-heading">Notifications</h3>
           <QuotaNotifications />
-          {showClaude ? <ClaudeFinishedNotifications /> : null}
+          {accounts.map((account) => (
+            <ClaudeFinishedNotifications key={account.provider} account={account} />
+          ))}
         </section>
         <section id="sources" aria-label="Quota sources">
           <h3 className="settings-section-heading">Quota sources</h3>
-          {showClaude ? (
-            <ClaudeStatusLine />
+          {accounts.length > 0 ? (
+            <ClaudeStatusLine accounts={accounts} />
           ) : (
             <p className="settings-empty">
               QuotaStation reads whichever provider clients this machine has. Nothing here needs

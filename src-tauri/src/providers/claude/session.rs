@@ -15,7 +15,7 @@ use crate::domain::{
     Freshness, LimitKind, LimitWindow, LiveSnapshot, PaceLevel, QuotaLevel, WindowSource,
 };
 
-use super::FIVE_HOUR_WINDOW_MINS as WINDOW_MINS;
+use super::{Account, FIVE_HOUR_WINDOW_MINS as WINDOW_MINS};
 
 const WINDOW_MS: i64 = WINDOW_MINS * 60 * 1_000;
 const HOUR_MS: i64 = 60 * 60 * 1_000;
@@ -23,15 +23,20 @@ const HOUR_MS: i64 = 60 * 60 * 1_000;
 const NO_LOCAL_HISTORY: &str = "No Claude Code session history was found on this machine. Sign in to Claude Code and \
      send a request, then refresh.";
 
-pub async fn read_live(plan_type: Option<String>) -> Result<LiveSnapshot> {
-    tokio::task::spawn_blocking(move || read_live_blocking(plan_type))
+pub async fn read_live(account: Account, plan_type: Option<String>) -> Result<LiveSnapshot> {
+    tokio::task::spawn_blocking(move || read_live_blocking(account, plan_type))
         .await
         .context("Claude history parser stopped unexpectedly")?
 }
 
-fn read_live_blocking(plan_type: Option<String>) -> Result<LiveSnapshot> {
-    let entries = load_entries(&SharedArgs { json: true, ..SharedArgs::default() }, None)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+fn read_live_blocking(account: Account, plan_type: Option<String>) -> Result<LiveSnapshot> {
+    let shared = SharedArgs {
+        json: true,
+        claude_config_dirs: Some(account.log_homes()?),
+        ..SharedArgs::default()
+    };
+    let entries =
+        load_entries(&shared, None).map_err(|error| anyhow::anyhow!(error.to_string()))?;
     if entries.is_empty() {
         bail!("{NO_LOCAL_HISTORY}");
     }
@@ -119,7 +124,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires local Claude Code session logs"]
     async fn claude_session_window_is_recovered_from_local_logs() {
-        let live = read_live(None).await.expect("read the session window");
+        let live = read_live(Account::DEFAULT, None).await.expect("read the session window");
         for limit in &live.limits {
             println!("{} resets_at {:?}", limit.label, limit.resets_at);
         }

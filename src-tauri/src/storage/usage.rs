@@ -150,9 +150,7 @@ fn session_cost_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<SessionCost> {
     let model_costs: Option<String> = row.get("model_costs");
     Ok(SessionCost {
         session_id: row.get("session_id"),
-        provider: ProviderKind::ALL
-            .into_iter()
-            .find(|kind| kind.key() == row.get::<&str, _>("provider"))
+        provider: ProviderKind::parse(row.get("provider"))
             .context("a stored session belongs to no known provider")?,
         title: row.get("title"),
         project: row.get("project"),
@@ -676,10 +674,10 @@ impl Storage {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(ProviderKind::ALL
-            .into_iter()
-            .filter(|provider| keys.iter().any(|key| key == provider.key()))
-            .collect())
+        let mut providers: Vec<_> =
+            keys.iter().filter_map(|key| ProviderKind::parse(key)).collect();
+        providers.sort();
+        Ok(providers)
     }
 
     /// The first day carrying usage for the selected provider and device filters.

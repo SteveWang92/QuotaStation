@@ -12,6 +12,7 @@ import {
   COST_BANDS,
   DURATION_BANDS,
   NO_FILTERS,
+  providerName,
   type SessionFilters,
   type SessionSort,
   selectSessions,
@@ -20,8 +21,9 @@ import {
   shortSessionId,
   TOKEN_BANDS,
 } from "../sessions";
-import type { SessionCost } from "../types";
+import type { ProviderSnapshot, SessionCost } from "../types";
 import type { UsageRangeState } from "../useUsageRange";
+import { AccountDot, severalAccounts } from "./AccountDot";
 import { SessionView } from "./SessionView";
 
 /**
@@ -33,6 +35,8 @@ const WIDE_GAP_PERCENT = 10;
 
 interface SessionsPageProps {
   usage: UsageRangeState;
+  /** The providers on display, whose names tell two Claude accounts' sessions apart. */
+  providers: ProviderSnapshot[];
   /** The range and provider controls, which stay above the list and give way to a session. */
   controls: ReactNode;
 }
@@ -45,7 +49,7 @@ interface SessionsPageProps {
  * whether this machine's pricing catalog still tracks what the provider's own client
  * charged the same session to.
  */
-export function SessionsPage({ usage, controls }: SessionsPageProps) {
+export function SessionsPage({ usage, providers, controls }: SessionsPageProps) {
   const [filters, setFilters] = useState<SessionFilters>(NO_FILTERS);
   const [sort, setSort] = useState<SessionSort>("started");
   const [open, setOpen] = useState<SessionCost | null>(null);
@@ -54,7 +58,14 @@ export function SessionsPage({ usage, controls }: SessionsPageProps) {
   if (open !== null) {
     // A session still running grows while it is open, so the newest reading of it is shown.
     const current = sessions.find((session) => session.sessionId === open.sessionId) ?? open;
-    return <SessionView key={open.sessionId} session={current} onClose={() => setOpen(null)} />;
+    return (
+      <SessionView
+        key={open.sessionId}
+        session={current}
+        providers={providers}
+        onClose={() => setOpen(null)}
+      />
+    );
   }
 
   const narrow = (patch: Partial<SessionFilters>) =>
@@ -205,6 +216,7 @@ export function SessionsPage({ usage, controls }: SessionsPageProps) {
               <SessionRow
                 key={`${session.provider}-${session.sessionId}`}
                 session={session}
+                providers={providers}
                 onOpen={() => setOpen(session)}
               />
             ))}
@@ -259,7 +271,15 @@ function BandFilter({
   );
 }
 
-function SessionRow({ session, onOpen }: { session: SessionCost; onOpen: () => void }) {
+function SessionRow({
+  session,
+  providers,
+  onOpen,
+}: {
+  session: SessionCost;
+  providers: ProviderSnapshot[];
+  onOpen: () => void;
+}) {
   const reported = session.reportedCostUsd;
   const gap = reported === null ? null : formatDelta(session.computedCostUsd, reported);
   const wide =
@@ -283,7 +303,12 @@ function SessionRow({ session, onOpen }: { session: SessionCost; onOpen: () => v
       <div role="cell" title={sessionName(session)}>
         <strong>{sessionName(session)}</strong>
         <small>
-          {[session.project, session.title === null ? null : shortSessionId(session)]
+          <AccountDot provider={session.provider} providers={providers} />
+          {[
+            severalAccounts(providers) ? providerName(session.provider, providers) : null,
+            session.project,
+            session.title === null ? null : shortSessionId(session),
+          ]
             .filter(Boolean)
             .join(" · ")}
         </small>

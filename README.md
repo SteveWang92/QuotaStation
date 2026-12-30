@@ -21,6 +21,7 @@ Windows taskbar.
 ## Features
 
 - See how much of each quota window has been used and exactly when it resets.
+- Track several Claude accounts side by side, one for each configuration folder.
 - Open a compact panel from the system tray or keep an optional status widget in the taskbar.
 - Show quota, context, model, and Git details in the Claude Code status line, laid out and
   previewed in Settings.

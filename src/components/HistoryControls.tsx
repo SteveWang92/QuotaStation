@@ -10,6 +10,7 @@ import {
   todayString,
 } from "../dateRanges";
 import type { HistoryProvider, ProviderSnapshot } from "../types";
+import { AccountDot } from "./AccountDot";
 
 const PRESETS: Array<{ value: Exclude<RangePreset, "custom">; label: string }> = [
   { value: "today", label: "Today" },
@@ -101,6 +102,7 @@ export function HistoryControls({
                   className={key === activeProvider ? "active" : ""}
                   onClick={() => onSelectProvider(key)}
                 >
+                  {key === "all" ? null : <AccountDot provider={key} providers={providers} />}
                   {name}
                 </button>
               ))}

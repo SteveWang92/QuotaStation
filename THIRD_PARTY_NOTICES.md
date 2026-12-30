@@ -12,8 +12,10 @@ QuotaStation includes source code and data from the projects below.
 - Copyright: Copyright (c) 2025 ryoppippi
 - Local use: Codex and Claude Code session discovery, parsing, replay/fork deduplication,
   aggregation, service-tier interpretation, and cost calculation
-- Local modifications: the adapters expose read-only helpers for locating usage directories
-  and checking whether they contain session records. The Claude adapter also groups its daily
+- Local modifications: the Codex adapter exposes read-only helpers for locating usage
+  directories and checking whether they contain session records. The Claude adapter exposes
+  its directory discovery and its list of session files, and reads the config directories it
+  is given in place of the discovered ones, one Claude account at a time. It also groups its daily
   results by local hour, and returns the same deduplicated entries with their session id,
   timestamp, and whether each carried its own cost, allowing one parse to produce hourly and
   daily history and per-session totals. `flake.lock` pins the LiteLLM revision a later

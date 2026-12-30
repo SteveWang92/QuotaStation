@@ -1,4 +1,4 @@
-import type { SessionCost } from "./types";
+import type { ProviderKey, ProviderSnapshot, SessionCost } from "./types";
 
 /** A span of values a filter offers, from `min` up to but not including `max`. */
 export interface Band {
@@ -107,6 +107,14 @@ export function sessionTotals(sessions: SessionCost[]) {
     comparedCostUsd: sum(compared, (session) => session.computedCostUsd),
     reportedCostUsd: sum(compared, (session) => session.reportedCostUsd ?? 0),
   };
+}
+
+/** What a session's provider is called beside the others, or nothing once it has left them. */
+export function providerName(
+  provider: ProviderKey,
+  providers: ProviderSnapshot[],
+): string | undefined {
+  return providers.find((each) => each.provider === provider)?.displayName;
 }
 
 /** Enough of the client's identifier to recognise a session by. */

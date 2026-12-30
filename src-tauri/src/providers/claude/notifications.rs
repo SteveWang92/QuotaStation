@@ -25,7 +25,10 @@ use std::{env, io::Read, path::PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::Account;
+use super::accounts;
 use super::statusline::{app_data_dir, load_settings_with_source, settings_path, write_settings};
+use crate::providers::ProviderKind;
 
 /// The argument that turns this executable into the Stop hook. As with the status-line
 /// bridge, it is specific enough that a stray argument can never be mistaken for it.
@@ -125,6 +128,10 @@ struct StopHookInput {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct FinishedEvent {
     pub observed_at: i64,
+    /// Whose turn it was. A hook an earlier build registered does not say, and it is the
+    /// default account's.
+    #[serde(default = "default_provider")]
+    pub provider: ProviderKind,
     /// The project directory's last segment, which is how the user tells one terminal from
     /// another. The full path stays where it was.
     pub project: Option<String>,
@@ -135,6 +142,10 @@ pub struct FinishedEvent {
     /// back to it. Absent whenever the hook could not find one.
     #[serde(default)]
     pub terminal: Option<crate::terminal::TerminalTarget>,
+}
+
+fn default_provider() -> ProviderKind {
+    ProviderKind::CLAUDE
 }
 
 /// The version of the register's layout. A register that does not state this version is
@@ -232,6 +243,7 @@ pub fn run_hook_if_requested() -> bool {
         .and_then(|id| load_register().into_iter().find(|record| record.id == id));
     let event = FinishedEvent {
         observed_at: jiff::Timestamp::now().as_second(),
+        provider: ProviderKind::Claude(accounts::current()),
         // The hook's own directory is the authority on where the turn ran; the register
         // only fills in for a payload that omitted it.
         project: input
@@ -306,9 +318,10 @@ pub fn take_pending(now: i64) -> Vec<FinishedEvent> {
     events
 }
 
-/// Whether Claude Code is configured to tell QuotaStation that a turn finished.
-pub fn installed() -> bool {
-    settings_path()
+/// Whether this account's Claude Code is configured to tell QuotaStation that a turn
+/// finished.
+pub fn installed(account: Account) -> bool {
+    settings_path(account)
         .ok()
         .and_then(|path| load_settings_with_source(&path).ok())
         .is_some_and(|(settings, _)| !hook_positions(&settings).is_empty())
@@ -346,12 +359,12 @@ pub fn hook_command() -> Result<String> {
     Ok(format!("\"{}\" {HOOK_ARG}", executable.display()))
 }
 
-pub fn install() -> Result<()> {
-    install_into(&settings_path()?, &hook_command()?)
+pub fn install(account: Account) -> Result<()> {
+    install_into(&settings_path(account)?, &hook_command()?)
 }
 
-pub fn remove() -> Result<()> {
-    remove_from(&settings_path()?)
+pub fn remove(account: Account) -> Result<()> {
+    remove_from(&settings_path(account)?)
 }
 
 fn install_into(path: &std::path::Path, command: &str) -> Result<()> {
@@ -512,6 +525,7 @@ mod tests {
         let path = scratch("event");
         let written = FinishedEvent {
             observed_at: 1_800_000_000,
+            provider: ProviderKind::parse("claude:work").unwrap(),
             project: Some("Q".into()),
             session: Some("Dark theme".into()),
             terminal: Some(crate::terminal::TerminalTarget { window: 1234, process_id: 5678 }),

@@ -10,6 +10,7 @@ import {
   formatResetTimestamp,
 } from "../format";
 import type { ProviderResetHistory } from "../types";
+import { AccountDot } from "./AccountDot";
 
 /**
  * Every quota-window restart QuotaStation has recorded, per provider, newest first.
@@ -49,6 +50,7 @@ export function ResetHistoryPanel() {
         // the diagnostics below, so each provider opens only when it is being read.
         <details className="reset-history" key={provider.provider}>
           <summary>
+            <AccountDot provider={provider.provider} providers={history} />
             {provider.displayName}
             <span>
               {provider.resets.length} recorded,{" "}

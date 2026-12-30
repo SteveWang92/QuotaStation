@@ -283,7 +283,7 @@ async fn build(
 fn log_file(provider: ProviderKind, session_id: &str) -> Result<Option<PathBuf>> {
     Ok(providers::usage_files(provider)?.into_iter().find(|path| {
         path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| match provider {
-            ProviderKind::Claude => stem == session_id,
+            ProviderKind::Claude(_) => stem == session_id,
             ProviderKind::Codex => stem.ends_with(session_id),
         })
     }))
@@ -320,7 +320,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires local session history"]
     async fn the_longest_local_logs_open() {
-        for provider in ProviderKind::ALL {
+        for provider in ProviderKind::CLIENTS {
             let mut files = providers::usage_files(provider).expect("list logs");
             files.sort_by_key(|path| std::cmp::Reverse(path.metadata().map_or(0, |m| m.len())));
             for path in
@@ -328,7 +328,7 @@ mod tests {
             {
                 let stem = path.file_stem().unwrap().to_string_lossy();
                 let id = match provider {
-                    ProviderKind::Claude => stem.to_string(),
+                    ProviderKind::Claude(_) => stem.to_string(),
                     ProviderKind::Codex => stem[stem.len() - 36..].to_string(),
                 };
                 let began = std::time::Instant::now();

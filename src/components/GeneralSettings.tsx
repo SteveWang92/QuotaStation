@@ -56,6 +56,22 @@ export function GeneralSettings() {
     }
   }, []);
 
+  const renameAccount = useCallback(async (provider: string, name: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await saveAppSettings((saved) => ({
+        accountNames: { ...saved.accountNames, [provider]: name },
+      }));
+      // The core says what a cleared name goes back to.
+      setProviders(await invoke<ProviderChoice[]>("get_provider_choices"));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   /**
    * Switching a provider's quota off stops QuotaStation starting its client to ask for a
    * percentage and takes the percentages off every surface, which is what makes a client
@@ -370,6 +386,31 @@ export function GeneralSettings() {
               </label>
             ) : null}
           </div>
+          {providers.some((choice) => choice.accountName !== null) ? (
+            <div className="sharing-fields account-names">
+              {providers.map((choice) =>
+                choice.accountName === null ? null : (
+                  <label key={choice.provider}>
+                    {/* An account is its folder, so that is what says which one is named. */}
+                    Name of the .{choice.provider.replace(":", "-")} account
+                    <input
+                      type="text"
+                      key={choice.accountName}
+                      defaultValue={choice.accountName}
+                      disabled={busy || settings === null}
+                      onBlur={(event) => {
+                        const name = event.target.value.trim();
+                        if (name !== choice.accountName) void renameAccount(choice.provider, name);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.currentTarget.blur();
+                      }}
+                    />
+                  </label>
+                ),
+              )}
+            </div>
+          ) : null}
         </div>
         <button type="button" onClick={() => void createShortcut()} disabled={busy}>
           {shortcutCreated ? "Shortcut created" : "Create desktop shortcut"}

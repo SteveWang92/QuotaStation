@@ -145,7 +145,25 @@ impl Storage {
         Ok(Self { pool })
     }
 
+    /// The row a provider's data hangs from, added the first time a Claude account is seen.
     async fn provider_id(&self, provider: ProviderKind) -> Result<i64> {
+        let known: Option<i64> =
+            sqlx::query_scalar("SELECT id FROM provider_instances WHERE provider = ?")
+                .bind(provider.key())
+                .fetch_optional(&self.pool)
+                .await?;
+        if let Some(id) = known {
+            return Ok(id);
+        }
+        // Another read of the same account can add the row in between.
+        sqlx::query(
+            "INSERT INTO provider_instances (provider, display_name) VALUES (?, ?) \
+             ON CONFLICT(provider) DO NOTHING",
+        )
+        .bind(provider.key())
+        .bind(provider.display_name())
+        .execute(&self.pool)
+        .await?;
         Ok(sqlx::query_scalar("SELECT id FROM provider_instances WHERE provider = ?")
             .bind(provider.key())
             .fetch_one(&self.pool)
@@ -261,6 +279,7 @@ impl Storage {
     pub async fn load_acquisition_diagnostics(
         &self,
         provider: ProviderKind,
+        name: &str,
     ) -> Result<Vec<AcquisitionDiagnostics>> {
         let provider_id = self.provider_id(provider).await?;
         let instance = sqlx::query(
@@ -294,7 +313,6 @@ impl Storage {
             );
         }
 
-        let name = provider.display_name();
         let paths = vec![
             (provider.live_path(), format!("{name} live quota"), live_success),
             (provider.history_path(), format!("{name} local history"), history_success),

@@ -10,8 +10,15 @@ import {
   formatNumber,
 } from "../format";
 import { TOKEN_CATEGORIES } from "../series";
-import { sessionName } from "../sessions";
-import type { SessionCost, SessionEntry, SessionLog, SessionTurn } from "../types";
+import { providerName, sessionName } from "../sessions";
+import type {
+  ProviderSnapshot,
+  SessionCost,
+  SessionEntry,
+  SessionLog,
+  SessionTurn,
+} from "../types";
+import { AccountDot, isClaude } from "./AccountDot";
 
 /** Turns read at a time. A long session holds hundreds, each with hundreds of steps. */
 const TURNS_PER_PAGE = 20;
@@ -21,7 +28,15 @@ const TURNS_PER_PAGE = 20;
  * always there; the conversation is read from the client's own log each time and is gone
  * once the client deletes that.
  */
-export function SessionView({ session, onClose }: { session: SessionCost; onClose: () => void }) {
+export function SessionView({
+  session,
+  providers,
+  onClose,
+}: {
+  session: SessionCost;
+  providers: ProviderSnapshot[];
+  onClose: () => void;
+}) {
   const [start, setStart] = useState(0);
   // `undefined` until the first answer; `null` when the client no longer has the log.
   const [log, setLog] = useState<SessionLog | null | undefined>(undefined);
@@ -69,8 +84,9 @@ export function SessionView({ session, onClose }: { session: SessionCost; onClos
         <div>
           <h2>{sessionName(session)}</h2>
           <span>
+            <AccountDot provider={provider} providers={providers} />
             {[
-              provider === "claude" ? "Claude Code" : "Codex",
+              providerName(provider, providers),
               session.project,
               formatDayAndTime(session.sessionStartedAt),
               sessionId,
@@ -115,7 +131,7 @@ export function SessionView({ session, onClose }: { session: SessionCost; onClos
           value={timing?.firstTokenMs ? `≈${(timing.firstTokenMs / 1_000).toFixed(1)}s` : "—"}
           note={
             timing?.firstTokenMs
-              ? provider === "claude"
+              ? isClaude(provider)
                 ? "median reply, estimated"
                 : "median turn"
               : null

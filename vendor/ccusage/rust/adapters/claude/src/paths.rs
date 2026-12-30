@@ -5,7 +5,9 @@ use std::{
 
 use memchr::memmem;
 
-use crate::{Result, cli_error, fast::FxHashSet, home, path_utils::expand_home_path};
+use crate::{
+    Result, cli::SharedArgs, cli_error, fast::FxHashSet, home, path_utils::expand_home_path,
+};
 use crate::{TimestampMs, parse_ts_timestamp};
 use ccusage_adapter_common::collect_usage_files;
 
@@ -43,21 +45,12 @@ pub fn claude_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// The directories that actually hold Claude usage records, so a caller can watch them
-/// for changes. Upstream only exposes `usage_files`, which walks the tree and returns
-/// individual files; watching needs the containing directories instead.
-pub fn claude_usage_paths() -> Result<Vec<PathBuf>> {
-    Ok(claude_paths()?
-        .into_iter()
-        .map(|path| path.join("projects"))
-        .filter(|path| path.is_dir())
-        .collect())
-}
-
-/// Whether discovery found at least one Claude Code session record.
-pub fn has_claude_usage_records() -> Result<bool> {
-    let paths = claude_paths()?;
-    Ok(!usage_files(&paths, None).is_empty())
+/// The config directories a report reads: the ones it was given, or those discovery finds.
+pub(crate) fn report_paths(shared: &SharedArgs) -> Result<Vec<PathBuf>> {
+    match &shared.claude_config_dirs {
+        Some(paths) => Ok(paths.clone()),
+        None => claude_paths(),
+    }
 }
 
 fn normalize_claude_config_path(raw: &str) -> PathBuf {

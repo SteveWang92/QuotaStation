@@ -10,7 +10,9 @@ use std::{
 };
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use claude::Account;
 
 use crate::session_log::{LogBuilder, SessionTiming};
 use crate::{
@@ -18,31 +20,67 @@ use crate::{
     resets::WindowObservation,
 };
 
-/// Every provider QuotaStation can monitor. The key doubles as the renderer's identifier
-/// and as the `provider_instances.provider` value, so the three layers never disagree
-/// about what a provider is called.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Every provider QuotaStation can monitor, a Claude account being one of its own: each has
+/// its own quota, history and settings. The key doubles as the renderer's identifier and as
+/// the `provider_instances.provider` value, so the three layers never disagree about what a
+/// provider is called.
+///
+/// Declaration order is display order on every surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProviderKind {
     Codex,
-    Claude,
+    Claude(Account),
+}
+
+impl Serialize for ProviderKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for ProviderKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Self::parse(&key).ok_or_else(|| serde::de::Error::custom("unknown provider"))
+    }
 }
 
 impl ProviderKind {
-    /// Declaration order is display order on every surface.
-    pub const ALL: [ProviderKind; 2] = [ProviderKind::Codex, ProviderKind::Claude];
+    /// Claude Code's default account.
+    pub const CLAUDE: ProviderKind = ProviderKind::Claude(Account::DEFAULT);
+
+    /// One provider for each client, whatever accounts are signed in to it.
+    pub const CLIENTS: [ProviderKind; 2] = [ProviderKind::Codex, ProviderKind::CLAUDE];
+
+    /// The provider a key names, or `None` for one this build does not know.
+    pub fn parse(key: &str) -> Option<Self> {
+        match key {
+            "codex" => Some(ProviderKind::Codex),
+            _ => Account::parse(key).map(ProviderKind::Claude),
+        }
+    }
+
+    /// This provider's entry in [`Self::CLIENTS`].
+    pub fn client(self) -> Self {
+        match self {
+            ProviderKind::Codex => ProviderKind::Codex,
+            ProviderKind::Claude(_) => ProviderKind::CLAUDE,
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
             ProviderKind::Codex => "codex",
-            ProviderKind::Claude => "claude",
+            ProviderKind::Claude(account) => account.key(),
         }
     }
 
+    /// The client's name. Where several accounts are signed in to it,
+    /// [`crate::settings::AppSettings::names_of`] tells them apart.
     pub fn display_name(self) -> &'static str {
         match self {
             ProviderKind::Codex => "Codex",
-            ProviderKind::Claude => "Claude Code",
+            ProviderKind::Claude(_) => "Claude Code",
         }
     }
 
@@ -58,7 +96,7 @@ impl ProviderKind {
     pub fn authoritative_window_source(self) -> WindowSource {
         match self {
             ProviderKind::Codex => WindowSource::AppServer,
-            ProviderKind::Claude => WindowSource::StatusLine,
+            ProviderKind::Claude(_) => WindowSource::StatusLine,
         }
     }
 
@@ -68,7 +106,7 @@ impl ProviderKind {
     pub fn short_name(self) -> &'static str {
         match self {
             ProviderKind::Codex => "CDX",
-            ProviderKind::Claude => "CLD",
+            ProviderKind::Claude(_) => "CLD",
         }
     }
 
@@ -78,7 +116,7 @@ impl ProviderKind {
     pub fn live_refresh_interval(self) -> Duration {
         match self {
             ProviderKind::Codex => Duration::from_secs(300),
-            ProviderKind::Claude => Duration::from_secs(600),
+            ProviderKind::Claude(_) => Duration::from_secs(600),
         }
     }
 
@@ -94,7 +132,7 @@ impl ProviderKind {
     /// Whether this provider's live quota comes from the same session files the history
     /// is parsed from, so a change to them is worth re-reading the quota as well.
     pub fn live_follows_logs(self) -> bool {
-        matches!(self, ProviderKind::Claude)
+        matches!(self, ProviderKind::Claude(_))
     }
 
     /// Whether this provider's client has left usage records on this machine. A provider
@@ -102,10 +140,13 @@ impl ProviderKind {
     /// only ever say "unavailable".
     pub fn is_installed(self) -> bool {
         match self {
-            ProviderKind::Codex => ccusage_adapter_codex::has_codex_usage_records(),
-            ProviderKind::Claude => ccusage_adapter_claude::has_claude_usage_records(),
+            ProviderKind::Codex => {
+                ccusage_adapter_codex::has_codex_usage_records().unwrap_or(false)
+            }
+            ProviderKind::Claude(account) => account
+                .log_homes()
+                .is_ok_and(|homes| !ccusage_adapter_claude::usage_files(&homes, None).is_empty()),
         }
-        .unwrap_or(false)
     }
 
     /// Directories holding this provider's usage records, for filesystem watching.
@@ -113,8 +154,10 @@ impl ProviderKind {
         match self {
             ProviderKind::Codex => ccusage_adapter_codex::codex_usage_paths()
                 .map_err(|error| anyhow::anyhow!(error.to_string())),
-            ProviderKind::Claude => ccusage_adapter_claude::claude_usage_paths()
-                .map_err(|error| anyhow::anyhow!(error.to_string())),
+            ProviderKind::Claude(account) => {
+                let homes = account.log_homes()?;
+                Ok(homes.into_iter().map(|home| home.join("projects")).collect())
+            }
         }
     }
 }
@@ -150,7 +193,7 @@ pub const SIGNED_OUT_REFRESH_INTERVAL: Duration = Duration::from_secs(3600);
 pub async fn read_live(kind: ProviderKind) -> Result<LiveSnapshot> {
     match kind {
         ProviderKind::Codex => codex::read_live().await,
-        ProviderKind::Claude => claude::read_live().await,
+        ProviderKind::Claude(account) => claude::read_live(account).await,
     }
 }
 
@@ -162,7 +205,7 @@ pub async fn read_history(
     let timezone = crate::clock::zone_name();
     let (history, sessions) = match kind {
         ProviderKind::Codex => codex::read_history(&timezone).await,
-        ProviderKind::Claude => claude::read_history(&timezone).await,
+        ProviderKind::Claude(account) => claude::read_history(account, &timezone).await,
     }?;
     let quality = inspect_history_quality(kind, recent_quality_files(&before))?;
     let after = usage_file_state(kind)?;
@@ -239,7 +282,7 @@ fn candidate_line_is_compatible(kind: ProviderKind, line: &[u8]) -> Option<bool>
                 .into_iter()
                 .any(|marker| contains_bytes(line, marker))
         }
-        ProviderKind::Claude => contains_bytes(line, b"\"usage\""),
+        ProviderKind::Claude(_) => contains_bytes(line, b"\"usage\""),
     };
     if !has_marker {
         return None;
@@ -257,7 +300,7 @@ fn candidate_line_is_compatible(kind: ProviderKind, line: &[u8]) -> Option<bool>
     }
     Some(match kind {
         ProviderKind::Codex => codex_usage_shape_is_known(&value),
-        ProviderKind::Claude => claude_usage_shape_is_known(&value),
+        ProviderKind::Claude(_) => claude_usage_shape_is_known(&value),
     })
 }
 
@@ -374,7 +417,7 @@ pub fn read_session_log(
 ) -> SessionTiming {
     match kind {
         ProviderKind::Codex => codex::conversation::read(lines, log),
-        ProviderKind::Claude => claude::conversation::read(lines, log),
+        ProviderKind::Claude(_) => claude::conversation::read(lines, log),
     }
 }
 
@@ -409,7 +452,7 @@ pub async fn read_observations(
 ) -> Result<Vec<WindowObservation>> {
     match kind {
         ProviderKind::Codex => codex::read_observations(since).await,
-        ProviderKind::Claude => claude::read_observations(since),
+        ProviderKind::Claude(account) => claude::read_observations(account, since),
     }
 }
 
@@ -422,7 +465,7 @@ mod tests {
         let codex = br#"{"timestamp":"2026-08-15T00:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"output_tokens":2}}}}"#;
         let claude = br#"{"timestamp":"2026-08-15T00:00:00Z","message":{"usage":{"input_tokens":10,"output_tokens":2}}}"#;
         assert_eq!(candidate_line_is_compatible(ProviderKind::Codex, codex), Some(true));
-        assert_eq!(candidate_line_is_compatible(ProviderKind::Claude, claude), Some(true));
+        assert_eq!(candidate_line_is_compatible(ProviderKind::CLAUDE, claude), Some(true));
     }
 
     #[test]
@@ -436,8 +479,8 @@ mod tests {
         let moved =
             br#"{"timestamp":"2026-08-15T00:00:00Z","record":{"usage":{"input_tokens":10}}}"#;
         let malformed = br#"{"message":{"usage":{"input_tokens":10}"#;
-        assert_eq!(candidate_line_is_compatible(ProviderKind::Claude, moved), Some(false));
-        assert_eq!(candidate_line_is_compatible(ProviderKind::Claude, malformed), Some(false));
+        assert_eq!(candidate_line_is_compatible(ProviderKind::CLAUDE, moved), Some(false));
+        assert_eq!(candidate_line_is_compatible(ProviderKind::CLAUDE, malformed), Some(false));
     }
 
     #[test]

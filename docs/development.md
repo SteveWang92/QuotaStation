@@ -247,7 +247,9 @@ A demo instance does not read any provider, watch session files, or refresh in t
 It runs beside the normal application and uses separate database and settings files, so it
 cannot replace or expose real history.
 
-The same fictional data appears in the dashboard, tray, quick panel, and taskbar widget.
+The same fictional data appears in the dashboard, tray, quick panel, and taskbar widget. It
+includes a second Claude account, so everything that tells accounts apart can be seen without
+having two. The Claude Code buttons in Settings still act on the real configuration folders.
 
 ## Local data
 
@@ -287,7 +289,8 @@ See [Multi-machine usage](multi-machine.md) for sharing totals between computers
 
 `claude-status-line.json` and `claude-status-line-history.json` in the same directory hold the
 latest quota windows the status-line bridge was handed and its short record of earlier ones,
-and nothing else from the status-line input.
+and nothing else from the status-line input. A named Claude account has a pair of its own, such
+as `claude-status-line.work.json`.
 
 `settings.json` in the same directory holds the preferences. Two of them change how time is
 read: `timeZone`, an IANA zone name every bucket and displayed time follows (unset follows
