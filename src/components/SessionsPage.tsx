@@ -57,10 +57,14 @@ export function SessionsPage({ usage, providers, controls }: SessionsPageProps) 
 
   if (open !== null) {
     // A session still running grows while it is open, so the newest reading of it is shown.
-    const current = sessions.find((session) => session.sessionId === open.sessionId) ?? open;
+    // Two accounts can hold the same session, when one's folder began as a copy of the other's.
+    const current =
+      sessions.find(
+        (session) => session.provider === open.provider && session.sessionId === open.sessionId,
+      ) ?? open;
     return (
       <SessionView
-        key={open.sessionId}
+        key={`${open.provider}-${open.sessionId}`}
         session={current}
         providers={providers}
         onClose={() => setOpen(null)}

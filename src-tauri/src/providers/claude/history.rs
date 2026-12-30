@@ -33,7 +33,7 @@ fn read_history_blocking(
             json: true,
             breakdown: true,
             timezone: Some(timezone.to_string()),
-            claude_config_dirs: Some(account.log_homes()?),
+            claude_config_dirs: Some(account.log_homes()),
             ..SharedArgs::default()
         },
         None,

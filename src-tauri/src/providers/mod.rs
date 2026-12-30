@@ -143,9 +143,9 @@ impl ProviderKind {
             ProviderKind::Codex => {
                 ccusage_adapter_codex::has_codex_usage_records().unwrap_or(false)
             }
-            ProviderKind::Claude(account) => account
-                .log_homes()
-                .is_ok_and(|homes| !ccusage_adapter_claude::usage_files(&homes, None).is_empty()),
+            ProviderKind::Claude(account) => {
+                !ccusage_adapter_claude::usage_files(&account.log_homes(), None).is_empty()
+            }
         }
     }
 
@@ -155,8 +155,7 @@ impl ProviderKind {
             ProviderKind::Codex => ccusage_adapter_codex::codex_usage_paths()
                 .map_err(|error| anyhow::anyhow!(error.to_string())),
             ProviderKind::Claude(account) => {
-                let homes = account.log_homes()?;
-                Ok(homes.into_iter().map(|home| home.join("projects")).collect())
+                Ok(account.log_homes().into_iter().map(|home| home.join("projects")).collect())
             }
         }
     }

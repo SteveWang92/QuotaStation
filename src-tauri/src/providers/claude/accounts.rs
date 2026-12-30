@@ -12,8 +12,6 @@ use std::{
     sync::Mutex,
 };
 
-use anyhow::Result;
-
 const DIRECTORY: &str = ".claude";
 /// Claude Code keeps this file inside a configuration directory it was pointed at, which is
 /// what tells an account from a folder that is only named like one. It is never opened.
@@ -81,18 +79,19 @@ impl Account {
         }
     }
 
-    /// Every directory holding this account's session logs.
-    pub fn log_homes(self) -> Result<Vec<PathBuf>> {
+    /// Every directory holding this account's session logs. Discovery fails when
+    /// `CLAUDE_CONFIG_DIR` names only directories without logs, which says nothing about the
+    /// default account's own directory.
+    pub fn log_homes(self) -> Vec<PathBuf> {
         if self != Self::DEFAULT {
-            return Ok(self.home().into_iter().collect());
+            return self.home().into_iter().collect();
         }
-        let mut homes = ccusage_adapter_claude::claude_paths()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut homes = ccusage_adapter_claude::claude_paths().unwrap_or_default();
         homes.retain(|home| account_of(home) == Self::DEFAULT);
         if homes.is_empty() {
             homes.extend(self.home());
         }
-        Ok(homes)
+        homes
     }
 }
 

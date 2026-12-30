@@ -294,24 +294,39 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
-    pub fn account_name(&self, account: Account) -> String {
-        self.account_names
+    /// What a Claude account is called while another one is `shown` with it. Nothing names the
+    /// only one.
+    pub fn account_name(&self, account: Account, shown: &[ProviderKind]) -> Option<String> {
+        if shown.iter().filter(|kind| kind.client() == ProviderKind::CLAUDE).count() < 2 {
+            return None;
+        }
+        let chosen = self
+            .account_names
             .get(account.key())
             .map(|name| name.trim())
-            .filter(|name| !name.is_empty())
-            .map_or_else(|| account.default_name(), str::to_string)
+            .filter(|name| !name.is_empty());
+        let default = || {
+            // `.claude-personal` has the better claim to the default account's usual name.
+            let taken = shown.iter().any(|kind| kind.key() == "claude:personal");
+            if taken && account == Account::DEFAULT {
+                "Main".to_string()
+            } else {
+                account.default_name()
+            }
+        };
+        Some(chosen.map_or_else(default, str::to_string))
     }
 
     /// A provider's full and short name beside the other providers `shown` with it. Claude
     /// Code goes by its account's name only while there is another account to tell it from.
     pub fn names_of(&self, provider: ProviderKind, shown: &[ProviderKind]) -> (String, String) {
-        let accounts = shown.iter().filter(|kind| kind.client() == ProviderKind::CLAUDE).count();
-        match provider {
-            ProviderKind::Claude(account) if accounts > 1 => {
-                let name = self.account_name(account);
-                (format!("Claude {name}"), short_account_name(&name))
-            }
-            _ => (provider.display_name().to_string(), provider.short_name().to_string()),
+        let account_name = match provider {
+            ProviderKind::Claude(account) => self.account_name(account, shown),
+            ProviderKind::Codex => None,
+        };
+        match account_name {
+            Some(name) => (format!("Claude {name}"), short_account_name(&name)),
+            None => (provider.display_name().to_string(), provider.short_name().to_string()),
         }
     }
 }
@@ -641,6 +656,11 @@ mod tests {
 
         settings.account_names.insert(work.key().to_string(), "Joe".to_string());
         assert_eq!(settings.names_of(work, &two), named(("Claude Joe", "JOE")));
+
+        let personal = ProviderKind::parse("claude:personal").expect("an account");
+        let both = [ProviderKind::CLAUDE, personal];
+        assert_eq!(settings.names_of(ProviderKind::CLAUDE, &both), named(("Claude Main", "MAI")));
+        assert_eq!(settings.names_of(personal, &both), named(("Claude Personal", "PRS")));
     }
 
     #[test]

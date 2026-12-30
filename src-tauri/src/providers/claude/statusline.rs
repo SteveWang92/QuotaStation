@@ -1085,33 +1085,38 @@ fn status_line(view: &StatusLineView) -> String {
                 Some(cost) => format!("today {} ${cost:.2}", tokens_short(tokens)),
                 None => format!("today {}", tokens_short(tokens)),
             }),
-            quota => {
-                let accounts: Vec<String> = quotas
-                    .iter()
-                    .filter(|(segment, _)| segment.id == quota)
-                    .map(|(segment, windows)| {
-                        if several || !segment.own {
-                            format!("{} {windows}", segment.label)
-                        } else {
-                            windows.clone()
-                        }
-                    })
-                    .collect();
-                (!accounts.is_empty()).then(|| accounts.join(between))
-            }
+            _ => None,
         }
+    };
+    // A client's quota is one text for each of its accounts, so a row can go on below between
+    // two of them; every other segment is one text or none.
+    let texts = |id: &str| -> Vec<String> {
+        let accounts = quotas.iter().filter(|(segment, _)| segment.id == id);
+        accounts
+            .map(|(segment, windows)| {
+                if several || !segment.own {
+                    format!("{} {windows}", segment.label)
+                } else {
+                    windows.clone()
+                }
+            })
+            .chain(text(id))
+            .collect()
     };
 
     let mut lines = Vec::new();
     for row in 1..=STATUS_LINE_ROWS {
         let mut line = String::new();
         let mut previous: Option<&str> = None;
-        for segment in
-            layout.segments.iter().filter(|segment| segment.enabled && segment.row == row)
-        {
-            let Some(text) = text(&segment.id) else { continue };
+        let placed = layout
+            .segments
+            .iter()
+            .filter(|segment| segment.enabled && segment.row == row)
+            .flat_map(|segment| texts(&segment.id).into_iter().map(|text| (&segment.id, text)));
+        for (id, text) in placed {
             if let Some(previous) = previous {
-                let separator = if previous == group(&segment.id) { within } else { between };
+                let same_group = previous == group(id) && !id.starts_with("quota:");
+                let separator = if same_group { within } else { between };
                 // Claude Code cuts a line that is too long, so a row too long for the
                 // terminal goes on below instead.
                 if view.width.is_some_and(|width| columns(&[&line, separator, &text]) > width) {
@@ -1121,7 +1126,7 @@ fn status_line(view: &StatusLineView) -> String {
                 }
             }
             line.push_str(&text);
-            previous = Some(group(&segment.id));
+            previous = Some(group(id));
         }
         if !line.is_empty() {
             lines.push(line);
@@ -1804,10 +1809,10 @@ mod tests {
             Some(summary),
             ProviderLabelStyle::Short,
         );
-        assert_eq!(
-            plain(&status_line(&view(None, quotas))),
-            "WRK 5h 30% (1h00m) | PRS 5h 10% (1h00m)"
-        );
+        let mut view = view(None, quotas);
+        assert_eq!(plain(&status_line(&view)), "WRK 5h 30% (1h00m) | PRS 5h 10% (1h00m)");
+        view.width = Some(30);
+        assert_eq!(plain(&status_line(&view)), "WRK 5h 30% (1h00m)\nPRS 5h 10% (1h00m)");
     }
 
     /// Claude Code hands out no rate limits on an API-key sign-in, and the application may

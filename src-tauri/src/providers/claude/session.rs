@@ -32,7 +32,7 @@ pub async fn read_live(account: Account, plan_type: Option<String>) -> Result<Li
 fn read_live_blocking(account: Account, plan_type: Option<String>) -> Result<LiveSnapshot> {
     let shared = SharedArgs {
         json: true,
-        claude_config_dirs: Some(account.log_homes()?),
+        claude_config_dirs: Some(account.log_homes()),
         ..SharedArgs::default()
     };
     let entries =

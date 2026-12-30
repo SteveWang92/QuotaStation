@@ -325,15 +325,14 @@ pub(crate) struct ProviderChoice {
 #[tauri::command]
 pub(crate) fn get_provider_choices(state: State<'_, Arc<AppState>>) -> Vec<ProviderChoice> {
     let settings = state.settings();
+    let shown = state.enabled_providers();
     AppState::local_providers()
         .into_iter()
         .map(|provider| {
-            let display_name = state.names_of(provider).0;
+            let display_name = settings.names_of(provider, &shown).0;
             let account_name = match provider {
-                ProviderKind::Claude(account) if display_name != provider.display_name() => {
-                    Some(settings.account_name(account))
-                }
-                _ => None,
+                ProviderKind::Claude(account) => settings.account_name(account, &shown),
+                ProviderKind::Codex => None,
             };
             ProviderChoice { provider, display_name, account_name }
         })
@@ -658,17 +657,18 @@ pub(crate) async fn get_diagnostics(
     app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<DiagnosticsSnapshot, String> {
-    collect_diagnostics(&app, state.inner()).await
+    collect_diagnostics(&app, state.inner(), |provider| state.names_of(provider).0).await
 }
 
 async fn collect_diagnostics(
     app: &tauri::AppHandle,
     state: &AppState,
+    name_of: impl Fn(ProviderKind) -> String,
 ) -> Result<DiagnosticsSnapshot, String> {
     let mut acquisitions = Vec::new();
     let settings = state.settings();
     for provider in AppState::local_providers() {
-        let name = state.names_of(provider).0;
+        let name = name_of(provider);
         let rows =
             state.storage.load_acquisition_diagnostics(provider, &name).await.map_err(|error| {
                 sanitize::sanitize_error(&error.to_string(), "Diagnostics unavailable")
@@ -756,9 +756,13 @@ pub(crate) async fn export_diagnostics(
         return Err("Save the diagnostic export as a JSON file.".to_string());
     }
     log::write("diagnostics export requested");
-    let diagnostics = collect_diagnostics(&app, state.inner()).await?;
+    let shown = state.enabled_providers();
+    let diagnostics = collect_diagnostics(&app, state.inner(), |provider| {
+        diagnostic_export::neutral_name(provider, &shown)
+    })
+    .await?;
     let mut providers = Vec::new();
-    for provider in state.enabled_providers() {
+    for &provider in &shown {
         providers.push(state.read_snapshot(provider, Clone::clone).await);
     }
     diagnostic_export::DiagnosticExport::new(diagnostics, providers).write_to(&path)?;
