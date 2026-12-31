@@ -7,6 +7,10 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- An optional desktop widget shows each provider's quota behind every window, even after Win+D.
+
 ### Changed
 
 - The standard quick panel shows the week's trend, today's models, token types, pace and restarts.

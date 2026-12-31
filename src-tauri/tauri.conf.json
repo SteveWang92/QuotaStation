@@ -49,6 +49,21 @@
         "transparent": true,
         "shadow": false,
         "visible": false
+      },
+      {
+        "label": "desktop-widget",
+        "title": "QuotaStation Desktop Widget",
+        "url": "index.html",
+        "create": false,
+        "width": 340,
+        "height": 180,
+        "resizable": false,
+        "decorations": false,
+        "skipTaskbar": true,
+        "focusable": false,
+        "focus": false,
+        "transparent": true,
+        "shadow": false
       }
     ],
     "security": {

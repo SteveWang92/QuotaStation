@@ -12,8 +12,8 @@ use crate::quick_panel::toggle_quick_panel;
 use crate::{AppState, log, refresh};
 
 #[tauri::command]
-pub(crate) fn open_dashboard(app: tauri::AppHandle) {
-    log::write("dashboard opened from the quick panel");
+pub(crate) fn open_dashboard(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+    log::write(format!("dashboard opened from the {} window", window.label()));
     if let Some(panel) = app.get_webview_window("quick-panel") {
         let _ = panel.hide();
     }

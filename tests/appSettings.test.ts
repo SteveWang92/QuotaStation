@@ -8,6 +8,11 @@ const STORED: AppSettings = {
   theme: "system",
   taskbarWidgetEnabled: false,
   taskbarWidgetDisplay: null,
+  desktopWidgetEnabled: false,
+  desktopWidgetLocked: false,
+  desktopWidgetSize: "medium",
+  desktopWidgetOpacity: 80,
+  desktopWidgetPosition: null,
   quickPanelDensity: "standard",
   statusLineProviderLabels: "short",
   statusLineLayout: {

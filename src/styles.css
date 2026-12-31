@@ -91,6 +91,14 @@
   --taskbar-dim: #aeb7bd;
   --taskbar-dot: #8d979d;
   --taskbar-rule: rgba(138, 149, 157, 0.32);
+  /* The desktop widget's cards let the wallpaper through, so what is written on them has to
+     read over the brightest and the darkest one at the lowest opacity offered. That takes a
+     surface further from the text than --surface, and secondary text nearer to it than
+     --muted. */
+  --desk-surface: #070b0e;
+  --desk-line: rgba(255, 255, 255, 0.14);
+  --desk-dim: #dfe4e7;
+  --desk-bar: #93a1ab;
   /* The chart palette. The four slots are assigned in this fixed order and never cycled,
      and each theme's set was checked against that theme's chart surface for lightness,
      chroma and colour-vision separation; changing one means re-checking all of them.
@@ -173,6 +181,10 @@
   --taskbar-dim: #3c4952;
   --taskbar-dot: #64727c;
   --taskbar-rule: rgba(60, 73, 82, 0.30);
+  --desk-surface: #ffffff;
+  --desk-line: rgba(22, 32, 42, 0.16);
+  --desk-dim: #26313a;
+  --desk-bar: #61717d;
   --series-1: #1f6fd0;
   --series-2: #c2410c;
   --series-3: #0f766e;
@@ -185,12 +197,12 @@
 * { box-sizing: border-box; }
 html, body, #root { min-width: 800px; min-height: 100%; margin: 0; }
 html.compact-window, html.compact-window body, html.compact-window #root { min-width: 0; width: 100%; height: 100%; overflow: hidden; }
-/* The quick panel is the one compact window whose height follows its contents: the
-   renderer reports the rendered height and the core resizes the window to it, so the
+/* The quick panel and the desktop widget are the compact windows whose height follows their
+   contents: the renderer reports the rendered height and the core resizes the window to it, so the
    document must be free to take its natural height rather than the window's. Only the
    clamped case — content taller than the work area — leaves anything to scroll. */
-html.quick-panel-window, html.quick-panel-window body, html.quick-panel-window #root { height: auto; min-height: 100%; overflow: visible; }
-html.taskbar-window, html.taskbar-window body, html.taskbar-window #root { background: transparent; }
+html.quick-panel-window, html.quick-panel-window body, html.quick-panel-window #root, html.desktop-widget-window, html.desktop-widget-window body, html.desktop-widget-window #root { height: auto; min-height: 100%; overflow: visible; }
+html.taskbar-window, html.taskbar-window body, html.taskbar-window #root, html.desktop-widget-window, html.desktop-widget-window body, html.desktop-widget-window #root { background: transparent; }
 body {
   min-height: 100vh;
   background:
@@ -757,9 +769,9 @@ button { font: inherit; }
 .quick-today em { margin-left: auto; color: var(--text); font-style: normal; font-variant-numeric: tabular-nums; }
 /* The week behind the rows. It is scaled to whatever width the column has, so its height is
    the only size set here and the day columns keep their proportions to each other. */
-.quick-trend { width: 100%; height: 20px; display: block; }
-.quick-trend rect { fill: var(--series-1); }
-.quick-week .quick-trend { height: 40px; }
+.week-trend { width: 100%; height: 20px; display: block; }
+.week-trend rect { fill: var(--series-1); }
+.quick-week .week-trend { height: 40px; }
 /* One line each, and the numbers in a cell of their own at the right: only the model name
    may be cut short, and a percentage never sits at a different distance from the edge than
    the one above it. */
@@ -822,3 +834,43 @@ button { font: inherit; }
 .taskbar-widget-shell .glance-row i.unknown { background: repeating-linear-gradient(90deg, var(--track-hatch-soft) 0 5px, var(--track-hatch-strong) 5px 9px); }
 .taskbar-widget-shell .glance-row b { display: block; height: 100%; border-radius: inherit; background: var(--taskbar-status-color); }
 .taskbar-unavailable { color: var(--taskbar-status-color); font-size: 10px; white-space: nowrap; }
+
+/* The desktop widget: cards over the wallpaper, with nothing behind them. */
+.desk-shell { display: flex; flex-direction: column; gap: 8px; cursor: default; user-select: none; }
+.desk-card {
+  margin: 0;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border: 1px solid var(--desk-line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--desk-surface) calc(var(--desk-opacity) * 1%), transparent);
+}
+.desk-rings { position: relative; flex: none; width: 88px; height: 88px; }
+.desk-rings svg { width: 100%; height: 100%; display: block; transform: rotate(-90deg); }
+.desk-rings circle { fill: none; }
+.desk-ring-track { stroke: var(--track); }
+.desk-ring { stroke-linecap: round; transition: stroke-dasharray 600ms ease, stroke 600ms ease; }
+.desk-rings strong { position: absolute; inset: 0; display: grid; grid-auto-flow: column; place-content: center; align-items: baseline; font-size: 18px; font-weight: 680; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.desk-rings small { font-size: 10px; font-weight: 600; letter-spacing: 0; }
+.desk-reading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.desk-reading h2 { margin: 0; overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.desk-reading p { margin: 0; color: var(--desk-dim); font-size: 12px; }
+.desk-windows { display: grid; gap: 3px; }
+.desk-window { display: grid; grid-template-columns: 26px 1fr max-content; align-items: baseline; color: var(--desk-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.desk-window > span:first-child { font-size: 11px; font-weight: 600; }
+.desk-window strong { color: var(--text); font-weight: 650; }
+.desk-window em { padding-left: 3px; font-style: normal; }
+.desk-card.stale .desk-rings, .desk-card.stale .desk-windows { opacity: 0.72; }
+.desk-usage { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: end; gap: 12px; color: var(--desk-dim); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
+.desk-usage > span { grid-column: 2; }
+.desk-usage strong { color: var(--text); font-weight: 650; }
+.desk-usage .week-trend { height: 18px; }
+.desk-usage .week-trend rect { fill: var(--desk-bar); transition: y 600ms ease, height 600ms ease; }
+.desk-usage .week-trend rect:last-of-type { fill: var(--accent); }
+.desk-note { justify-content: center; padding: 10px 14px; color: var(--text); font-size: 12px; }
+.desk-shell.small .desk-card:not(.desk-note) { padding: 12px 14px; gap: 14px; }
+.desk-shell.small .desk-rings { width: 66px; height: 66px; }
+.desk-shell.small .desk-rings strong { font-size: 14px; }
+.desk-shell.small .desk-rings small { font-size: 8px; }

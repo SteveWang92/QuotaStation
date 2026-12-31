@@ -409,6 +409,9 @@ export type ProviderLabelStyle = "short" | "full";
 /** How much room the quick panel takes for the same readings. */
 export type QuickPanelDensity = "standard" | "compact";
 
+/** How wide the desktop widget's cards are; the small ones leave usage out. */
+export type DesktopWidgetSize = "small" | "medium";
+
 /**
  * One segment of the Claude Code status line, named by the core — `model`, `branch`,
  * `quota:<provider>` and so on. The core sends every segment it can draw, so the list is
@@ -465,6 +468,14 @@ export interface AppSettings {
   taskbarWidgetEnabled: boolean;
   /** The chosen display's device name, or null for whichever taskbar is the primary one. */
   taskbarWidgetDisplay: string | null;
+  desktopWidgetEnabled: boolean;
+  /** Locked, the widget lets every click through to the desktop under it. */
+  desktopWidgetLocked: boolean;
+  desktopWidgetSize: DesktopWidgetSize;
+  /** How opaque a card's background is, in percent, from 60 to 100. */
+  desktopWidgetOpacity: number;
+  /** Where the widget was left, or null for its first place. Written by the core alone. */
+  desktopWidgetPosition: { display: string; x: number; y: number } | null;
   quickPanelDensity: QuickPanelDensity;
   statusLineProviderLabels: ProviderLabelStyle;
   statusLineLayout: StatusLineLayout;

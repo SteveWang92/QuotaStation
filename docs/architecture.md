@@ -29,7 +29,7 @@ Installed clients and local session files
                         │
                         ▼
      Dashboard, quick panel, taskbar widget,
-             and Claude Code status line
+     desktop widget, and Claude Code status line
 ```
 
 Every interface receives the same quota and usage data from the Rust core. This keeps
@@ -254,6 +254,12 @@ details. See [Multi-machine usage](multi-machine.md) for the file contents and s
   connection.
 - The taskbar widget reserves complete provider slots. If the selected taskbar is too narrow,
   the widget floats beside it instead of clipping a provider.
+- The desktop widget is a top-level window kept at the bottom of the window order. Show Desktop
+  raises Explorer's desktop window above it, so a hidden marker window stays at the bottom: while
+  the desktop is above the marker, the widget is made topmost, below every other topmost window.
+  The order is checked when the foreground window changes and four times a second, because
+  Windows announces no change when the desktop already had the foreground. The webview, the
+  marker and the checks exist only while the widget is on.
 
 ## Security and privacy
 

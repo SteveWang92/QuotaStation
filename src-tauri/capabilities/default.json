@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What every QuotaStation window's renderer calls besides the app's own commands: core events, and whether its window is on screen",
-  "windows": ["main", "quick-panel", "taskbar-widget*"],
+  "windows": ["main", "quick-panel", "taskbar-widget*", "desktop-widget"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

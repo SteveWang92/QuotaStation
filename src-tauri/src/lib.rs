@@ -2,6 +2,7 @@ mod alerts;
 mod autostart;
 mod clock;
 mod commands;
+mod desktop_widget;
 mod diagnostic_export;
 mod fs_atomic;
 mod git;
@@ -416,10 +417,11 @@ pub(crate) fn preferred_taskbar_display(app: &tauri::AppHandle) -> Option<String
 
 /// The one two-second tick the application runs on.
 ///
-/// Three things have to be noticed at about this rate, and none of them costs anything next
+/// Four things have to be noticed at about this rate, and none of them costs anything next
 /// to the wake-up itself: a finished Claude Code turn the hook left behind, a Windows theme
-/// change, and a taskbar that moved out from under the docked status. One ticker keeps them
-/// on the same schedule instead of waking the process three times over.
+/// change, a taskbar that moved out from under the docked status, and a desktop widget that
+/// was dragged or whose display came or went. One ticker keeps them on the same schedule
+/// instead of waking the process four times over.
 ///
 /// `finished_turns` is off for a demo start, which has no hook and no session to report.
 fn watch_the_desktop(app: tauri::AppHandle, finished_turns: bool) {
@@ -432,8 +434,12 @@ fn watch_the_desktop(app: tauri::AppHandle, finished_turns: bool) {
                 raise_finished_turns(&app);
             }
             last_theme = follow_system_theme(&app, last_theme);
-            if app.state::<Arc<AppState>>().settings().taskbar_widget_enabled {
+            let settings = app.state::<Arc<AppState>>().settings();
+            if settings.taskbar_widget_enabled {
                 schedule_taskbar_widget_placement(&app);
+            }
+            if settings.desktop_widget_enabled {
+                desktop_widget::schedule(&app);
             }
         }
     });
@@ -690,6 +696,9 @@ pub fn run() {
             if state.settings().taskbar_widget_enabled {
                 set_taskbar_widget_visible(app.handle(), true);
             }
+            if state.settings().desktop_widget_enabled {
+                desktop_widget::schedule(app.handle());
+            }
             // Everything below reads a provider, so a demo start does none of it: the seeded
             // readings are what it exists to show, and the first refresh would replace them
             // with this machine's real usage.
@@ -827,6 +836,8 @@ pub fn run() {
             commands::set_taskbar_widget_size,
             commands::get_taskbar_displays,
             quick_panel::set_quick_panel_height,
+            desktop_widget::set_desktop_widget_height,
+            desktop_widget::drag_desktop_widget,
             commands::get_theme,
             commands::get_app_settings,
             commands::set_app_settings,
