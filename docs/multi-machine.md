@@ -7,7 +7,8 @@ tool. Every computer can then show the combined history or filter it by device.
 Live quota is not shared in the same way. A computer can show current quota only when the
 provider's client supplies it on that computer. Usage imported from another device still
 appears in charts, model totals, and cost estimates, but it does not create a live quota
-reading.
+reading. A provider or Claude account signed in only on another computer therefore appears in the
+usage history and has no quota card, quick panel column, or taskbar slot.
 
 ## What is shared
 

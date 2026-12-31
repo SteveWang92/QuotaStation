@@ -21,7 +21,7 @@ import type { DiagnosticsSnapshot, ProviderSnapshot, WorkspaceSnapshot } from ".
 import { useSnapshot } from "./useSnapshot";
 import { useUsageRange } from "./useUsageRange";
 import { onScreen } from "./visible";
-import { EMPTY_WORKSPACE } from "./workspace";
+import { EMPTY_WORKSPACE, quotaProviders } from "./workspace";
 
 const EMPTY_DIAGNOSTICS: DiagnosticsSnapshot = {
   watcher: { status: "starting", watchedLocationCount: 0, lastEventAt: null, error: null },
@@ -66,7 +66,7 @@ watchAppSettings();
  */
 function readErrors(provider: ProviderSnapshot): string[] {
   return [
-    provider.remoteUsageOnly || provider.liveError === null ? null : `Quota: ${provider.liveError}`,
+    provider.liveError === null ? null : `Quota: ${provider.liveError}`,
     provider.historyError === null ? null : `History: ${provider.historyError}`,
   ].filter((message): message is string => message !== null);
 }
@@ -197,7 +197,7 @@ function Dashboard() {
   // Every quota window on display right now, in the vocabulary the dismissed early-restart
   // notes are recorded in. Rewriting the record against these is what stops it growing:
   // a note for a window nobody is looking at any more can never be shown again either way.
-  const quotaProviders = workspace.providers.filter((provider) => !provider.quotaDisabled);
+  const shownQuotas = quotaProviders(workspace.providers);
   const liveWindowKeys = workspace.providers.flatMap((provider) =>
     provider.limits.map((limit) => resetNoticeKey(provider.provider, limit.kind, limit.resetsAt)),
   );
@@ -285,16 +285,16 @@ function Dashboard() {
             </p>
           ) : null}
           {loaded && workspace.providers.length === 0 ? <ProviderSetup /> : null}
-          {/* The grid is the quota display, so a provider whose quota is switched off has
-              no panel here at all. Its usage keeps its place in the history below. */}
-          {loaded && workspace.providers.length > 0 && quotaProviders.length === 0 ? (
+          {/* The grid is the quota display, so a provider whose quota is not read here has
+              no panel at all. Its usage keeps its place in the history below. */}
+          {loaded && workspace.providers.length > 0 && shownQuotas.length === 0 ? (
             <p className="provider-quota-note">
-              Quota tracking is off for every provider. Switch one back on in Settings to see its
-              quota here; the usage below is unaffected.
+              No quota is tracked on this computer. Switch on a provider signed in here in Settings
+              to see its quota; the usage below is unaffected.
             </p>
           ) : null}
-          <div className={`provider-grid${quotaProviders.length <= 1 ? " single" : ""}`}>
-            {quotaProviders.map((provider) => (
+          <div className={`provider-grid${shownQuotas.length <= 1 ? " single" : ""}`}>
+            {shownQuotas.map((provider) => (
               <section key={provider.provider} className="provider-panel">
                 <header className="provider-panel-header">
                   <h2>
@@ -312,11 +312,7 @@ function Dashboard() {
                     {message}
                   </p>
                 ))}
-                {provider.remoteUsageOnly ? (
-                  <p className="provider-quota-note">
-                    Usage is synced from another device. Quota can only be read on that device.
-                  </p>
-                ) : provider.signInRequired ? (
+                {provider.signInRequired ? (
                   // Nothing here is broken and nothing is worth retrying quickly, so the
                   // panel says what to do about it rather than showing windows it cannot
                   // read or promising a retry that cannot succeed.

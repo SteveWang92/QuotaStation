@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { emptySnapshot, resolveProviderKey } from "../src/workspace";
+import { emptySnapshot, quotaProviders, resolveProviderKey } from "../src/workspace";
+
+describe("quotaProviders", () => {
+  it("leaves out an account signed in only on another device and one switched off", () => {
+    const here = emptySnapshot("claude", "Claude Personal", "PRS");
+    const elsewhere = {
+      ...emptySnapshot("claude:work", "Claude Work", "WRK"),
+      remoteUsageOnly: true,
+    };
+    const off = { ...emptySnapshot("codex", "Codex", "CDX"), quotaDisabled: true };
+    expect(quotaProviders([off, here, elsewhere])).toEqual([here]);
+  });
+});
 
 describe("resolveProviderKey", () => {
   const codex = emptySnapshot("codex", "Codex", "CDX");

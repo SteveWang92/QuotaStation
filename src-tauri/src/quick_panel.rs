@@ -212,7 +212,7 @@ pub(crate) fn toggle_quick_panel_beside(
     let current_height = panel.outer_size().map(|size| size.height).unwrap_or(QUICK_PANEL_HEIGHT);
     let requested_size = quick_panel_size(
         state.settings().quick_panel_density,
-        state.quota_column_count(),
+        state.quota_providers().len(),
         current_height,
         panel.scale_factor().unwrap_or(1.0),
         frame,
@@ -232,7 +232,7 @@ pub(crate) fn toggle_quick_panel_beside(
     }
     log::write(format!(
         "quick panel opened beside the tray, {} column(s)",
-        state.quota_column_count()
+        state.quota_providers().len()
     ));
 
     let centre =

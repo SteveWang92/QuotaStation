@@ -3,7 +3,7 @@ import { quotaColor } from "../theme";
 import type { LimitWindow, PaceLevel } from "../types";
 
 /** What each pace is drawn as, and how it is read out. Nothing is drawn for `onTrack`. */
-const PACE: Record<PaceLevel, { marker: string; label: string } | null> = {
+export const PACE: Record<PaceLevel, { marker: string; label: string } | null> = {
   onTrack: null,
   ahead: { marker: "↑", label: "ahead of the window" },
   behind: { marker: "↓", label: "behind the window" },

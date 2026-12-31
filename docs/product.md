@@ -166,8 +166,10 @@ a colour, and React resolves the level into the active theme's token.
 ### Quick panel
 
 A tray left-click opens a narrow window anchored to the notification area with both quota
-windows, exact reset times, reset credits, today's tokens and cost, freshness, and a link to
-the dashboard. It hides on focus loss without exiting. Its height follows the renderer's
+windows, exact reset times, pace, reset credits, today's tokens and cost, the week behind
+them, today's models and token categories, the latest restarts, when the quota was read, and
+a link to the dashboard. The standard density shows everything the compact one does, and
+more of it. It hides on focus loss without exiting. Its height follows the renderer's
 measured content, anchored at the bottom edge beside the tray. A click on the docked taskbar
 widget opens the same panel beside the widget.
 
@@ -335,7 +337,9 @@ a synced copy of another machine's session logs is rejected: it puts prompts in 
 Codex and Claude Code are supported. Gemini and others wait for an approved subscription or
 test path. Each adapter provides server-authoritative quota separately from local history where
 the provider exposes both. A provider appears on a surface only when its client has left usage
-records on this machine or imported usage names it.
+records on this machine or imported usage names it. One known only through imported usage has
+its place in the usage history and the session filters, and none on a quota surface — the
+dashboard's quota cards, the quick panel, the taskbar — because its quota is not readable here.
 
 Claude has no local read interface for quota. Its quota comes from two sources merged per
 window: the session logs as the always-on base and the status-line bridge above them (see

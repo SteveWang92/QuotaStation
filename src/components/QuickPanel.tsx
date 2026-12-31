@@ -18,13 +18,14 @@ import {
   formatWindowBadge,
 } from "../format";
 import { statusColor } from "../theme";
-import type { ProviderSnapshot, WorkspaceSnapshot } from "../types";
+import type { LimitResetEvent, ProviderSnapshot, WorkspaceSnapshot } from "../types";
 import { useSnapshot } from "../useSnapshot";
+import { quotaProviders } from "../workspace";
 import { addDays, today } from "../zone";
 import { AccountDot } from "./AccountDot";
 import { ProviderSetup } from "./ProviderSetup";
 import { QuotaGlanceRow } from "./QuotaGlanceRow";
-import { QuotaSection } from "./QuotaSection";
+import { latestPerWindow, QuotaSection } from "./QuotaSection";
 
 /** The coordinate space the sparkline is drawn in; the element scales it to the column. */
 const TREND_WIDTH = 100;
@@ -32,15 +33,17 @@ const TREND_HEIGHT = 20;
 
 /** How many of the day's models a column this narrow can name with their shares. */
 const COMPACT_MODELS = 2;
+/** The standard column has room for one more, each with its own bar. */
+const STANDARD_MODELS = 3;
 
 /**
  * A week of tokens as one row of columns, one per day and today at the right.
  *
  * The days are scaled against the busiest of the seven rather than against an axis: there is
  * no room for one here, and what a week is read for is its shape, which no axis changes. The
- * figures behind it are in the tooltip, and exactly on the dashboard.
+ * figures behind it are in the tooltip, or written over each column where `labelled`.
  */
-function CompactTrend({ snapshot }: { snapshot: ProviderSnapshot }) {
+function WeekTrend({ snapshot, labelled }: { snapshot: ProviderSnapshot; labelled?: boolean }) {
   const totals = snapshot.dailyTotals;
   const peak = Math.max(0, ...totals);
   // A week with nothing in it is a row of noughts, which says less than the line of usage
@@ -49,7 +52,7 @@ function CompactTrend({ snapshot }: { snapshot: ProviderSnapshot }) {
   const { barWidth, left } = bandGeometry(TREND_WIDTH, totals.length, TREND_WIDTH);
   const last = today();
   const dayOf = (index: number) => formatAxisDate(addDays(last, index - (totals.length - 1)));
-  return (
+  const chart = (
     <svg
       className="quick-trend"
       viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
@@ -76,18 +79,29 @@ function CompactTrend({ snapshot }: { snapshot: ProviderSnapshot }) {
       })}
     </svg>
   );
+  if (!labelled) return chart;
+  return (
+    <div className="quick-week">
+      <div aria-hidden="true">
+        {totals.map((total, index) => (
+          <span key={dayOf(index)}>{total === 0 ? "–" : formatCompactNumber(total)}</span>
+        ))}
+      </div>
+      {chart}
+      <div aria-hidden="true">
+        {totals.map((_, index) => (
+          <span key={dayOf(index)}>{dayOf(index)}</span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /**
- * When this provider's quota last restarted and what it stood at.
- *
- * This is what explains a percentage that moved with nobody working: the window behind it
- * started again. The newest restart of any window is the one shown, because the panel has
- * room for one line and the newest is the one that explains the rows above it.
+ * When a quota window last restarted and what it stood at, which is what explains a
+ * percentage that moved with nobody working.
  */
-function CompactRestart({ snapshot }: { snapshot: ProviderSnapshot }) {
-  const restart = snapshot.recentResets[0];
-  if (!restart) return null;
+function RestartLine({ restart }: { restart: LimitResetEvent }) {
   const before = `${Math.round(restart.usedPercentBefore)}%`;
   const seenOn = formatSeenOn(restart);
   return (
@@ -151,7 +165,7 @@ function CompactProvider({ snapshot, providers }: ProviderColumnProps) {
       ) : (
         <p className="quick-provider-note">No quota window reported yet.</p>
       )}
-      <CompactTrend snapshot={snapshot} />
+      <WeekTrend snapshot={snapshot} />
       {/* Today's figures in their compact form: the exact count needs more width than the
           whole panel has, and the dashboard is where it is read exactly. */}
       <p className="quick-today">
@@ -160,7 +174,11 @@ function CompactProvider({ snapshot, providers }: ProviderColumnProps) {
         <span>· {formatCurrency(snapshot.apiEquivalentCostUsd)}</span>
         {delta ? <em title="Against the whole of yesterday">{delta}</em> : null}
       </p>
-      <CompactRestart snapshot={snapshot} />
+      {/* There is room for one restart, and the newest is the one that explains the rows
+          above it. */}
+      {snapshot.recentResets.slice(0, 1).map((restart) => (
+        <RestartLine key={restart.anchoredAt} restart={restart} />
+      ))}
       {/* What today's tokens went to. A model name is the one thing here allowed to be cut
           short, because it is recognised from its front. */}
       {snapshot.models.slice(0, COMPACT_MODELS).map((model) => (
@@ -178,6 +196,13 @@ function CompactProvider({ snapshot, providers }: ProviderColumnProps) {
 }
 
 function ProviderColumn({ snapshot, providers }: ProviderColumnProps) {
+  const { today: usage, dailyTotals, models } = snapshot;
+  const delta = formatDelta(usage.total, dailyTotals.at(-2) ?? 0);
+  const week = dailyTotals.reduce((sum, total) => sum + total, 0);
+  const restarts = latestPerWindow(snapshot.recentResets);
+  // Each window can come from a different read, and the oldest is what the column is as
+  // current as.
+  const readAt = Math.min(...snapshot.limits.map((limit) => limit.observedAt));
   return (
     <section className="quick-provider" aria-label={`${snapshot.displayName} status`}>
       <header className="quick-provider-header">
@@ -207,15 +232,63 @@ function ProviderColumn({ snapshot, providers }: ProviderColumnProps) {
       <section className="quick-usage" aria-label={`${snapshot.displayName} usage today`}>
         <div>
           <span>Today</span>
-          <strong>{formatNumber(snapshot.today.total)}</strong>
+          <strong>{formatNumber(usage.total)}</strong>
+          <small title="Against the whole of yesterday">
+            {delta ? `tokens · ${delta} on yesterday` : "tokens"}
+          </small>
+        </div>
+        <div>
+          <span>7 days</span>
+          <strong title={formatNumber(week)}>{formatCompactNumber(week)}</strong>
           <small>tokens</small>
         </div>
         <div>
-          <span>API equivalent</span>
+          <span>API cost</span>
           <strong>{formatCurrency(snapshot.apiEquivalentCostUsd)}</strong>
-          <small>estimated cost</small>
+          <small>estimated today</small>
         </div>
       </section>
+      <WeekTrend snapshot={snapshot} labelled />
+      {usage.total > 0 ? (
+        <section className="quick-detail" aria-label={`${snapshot.displayName} models today`}>
+          {models.slice(0, STANDARD_MODELS).map((model) => (
+            <p className="quick-model" key={model.model}>
+              <span title={model.model}>{model.model}</span>
+              <span className="mini-track" aria-hidden="true">
+                <i style={{ width: `${model.percent}%` }} />
+              </span>
+              <strong>{formatCompactNumber(model.tokens)}</strong>
+              <em>{Math.round(model.percent)}%</em>
+            </p>
+          ))}
+          <p className="quick-tokens">
+            <span>
+              Input <strong>{formatCompactNumber(usage.input)}</strong>
+            </span>
+            <span>
+              Cache <strong>{formatCompactNumber(usage.cacheRead)}</strong>
+            </span>
+            <span>
+              Output <strong>{formatCompactNumber(usage.output)}</strong>
+            </span>
+          </p>
+        </section>
+      ) : null}
+      {snapshot.limits.length > 0 || restarts.length > 0 ? (
+        <section className="quick-detail" aria-label={`${snapshot.displayName} quota readings`}>
+          {restarts.map((restart) => (
+            <RestartLine key={restart.windowDurationMins} restart={restart} />
+          ))}
+          {snapshot.limits.length > 0 ? (
+            <p className="quick-read">
+              <span>Quota read</span>
+              <time dateTime={new Date(readAt * 1_000).toISOString()}>
+                {formatShortMoment(readAt)}
+              </time>
+            </p>
+          ) : null}
+        </section>
+      ) : null}
     </section>
   );
 }
@@ -261,9 +334,7 @@ export function QuickPanel({ initialWorkspace }: { initialWorkspace: WorkspaceSn
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const shell = useReportedHeight();
-  // The panel is the quota glance, so a provider whose quota is switched off has no column
-  // here at all, exactly as it has no panel on the dashboard and no slot in the widget.
-  const providers = workspace.providers.filter((snapshot) => !snapshot.quotaDisabled);
+  const providers = quotaProviders(workspace.providers);
 
   const refresh = useCallback(async () => {
     logActivity("refresh pressed in the quick panel");
@@ -311,7 +382,7 @@ export function QuickPanel({ initialWorkspace }: { initialWorkspace: WorkspaceSn
             ),
           )
         ) : !loaded ? null : workspace.providers.length > 0 ? (
-          <p className="quick-provider-note">Quota tracking is off for every provider.</p>
+          <p className="quick-provider-note">No quota is tracked on this computer.</p>
         ) : (
           <ProviderSetup compact />
         )}

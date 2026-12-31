@@ -11,6 +11,7 @@ import {
 } from "../format";
 import { quotaColor } from "../theme";
 import type { LimitResetEvent, LimitWindow, ProviderKey } from "../types";
+import { PACE } from "./QuotaGlanceRow";
 
 interface QuotaSectionProps {
   /** Which provider these windows belong to, which is half of a dismissed note's key. */
@@ -64,13 +65,17 @@ function QuotaRow({
   limit,
   origin,
   onDismissOrigin,
+  showPace,
 }: {
   limit: LimitWindow;
   origin?: LimitResetEvent;
   /** Absent where the surface has no room to acknowledge the note, such as the quick panel. */
   onDismissOrigin?: () => void;
+  /** Whether to say that a window is being spent ahead of or behind its own clock. */
+  showPace: boolean;
 }) {
   const used = limit.usedPercent;
+  const pace = showPace ? PACE[limit.pace] : null;
   return (
     // Each window is coloured by its own reading: the provider's status is the loudest of
     // them, and inheriting it would paint an untouched window in the colour of a spent one.
@@ -83,6 +88,11 @@ function QuotaRow({
           page beside the acquisition paths it belongs to. */}
       <div className="quota-label">
         <h2>{limit.label}</h2>
+        {pace ? (
+          <span>
+            {pace.marker} {pace.label}
+          </span>
+        ) : null}
       </div>
       {/* The bar repeats the share that is written out beside it, so it is hidden from a
           screen reader rather than labelled twice. */}
@@ -135,7 +145,7 @@ function QuotaRow({
  * its windows between `primary` and `secondary`, and grouping by slot puts a weekly
  * restart from before such a move on the row that now belongs to the five-hour window.
  */
-function latestPerWindow(resets: LimitResetEvent[]): LimitResetEvent[] {
+export function latestPerWindow(resets: LimitResetEvent[]): LimitResetEvent[] {
   const seen = new Set<number>();
   return resets.filter((event) => {
     if (seen.has(event.windowDurationMins)) return false;
@@ -231,6 +241,7 @@ export function QuotaSection({
               key={limit.kind}
               limit={limit}
               origin={origin}
+              showPace={compact}
               onDismissOrigin={liveWindowKeys === undefined ? undefined : () => void dismiss(key)}
             />
           );

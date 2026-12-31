@@ -43,6 +43,15 @@ export function emptySnapshot(
 }
 
 /**
+ * The providers a quota surface draws: those whose quota this computer reads. One switched
+ * off, or known only through usage synced from another device, has no reading to show and
+ * keeps its place in the usage history alone.
+ */
+export function quotaProviders(providers: ProviderSnapshot[]): ProviderSnapshot[] {
+  return providers.filter((provider) => !provider.quotaDisabled && !provider.remoteUsageOnly);
+}
+
+/**
  * Keeps history queries attached to a provider that is still present in the workspace.
  * The combined view survives any change to that list, because it names no provider.
  */

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { statusColor } from "../theme";
 import type { ProviderSnapshot, WorkspaceSnapshot } from "../types";
 import { useSnapshot } from "../useSnapshot";
+import { quotaProviders } from "../workspace";
 import { QuotaGlanceRow } from "./QuotaGlanceRow";
 
 function ProviderColumn({ snapshot }: { snapshot: ProviderSnapshot }) {
@@ -43,9 +44,9 @@ function ProviderColumn({ snapshot }: { snapshot: ProviderSnapshot }) {
 
 export function TaskbarWidget({ initialWorkspace }: { initialWorkspace: WorkspaceSnapshot }) {
   const { workspace } = useSnapshot(initialWorkspace);
-  // The widget shows quota and nothing else, so a provider whose quota is switched off
-  // takes no slot in it rather than reserving one that can only say "unavailable".
-  const providers = workspace.providers.filter((provider) => !provider.quotaDisabled);
+  // The widget shows quota and nothing else, so a provider without one here takes no slot
+  // rather than reserving one that can only say "unavailable".
+  const providers = quotaProviders(workspace.providers);
 
   useEffect(() => {
     // Rust owns the slot width and reserves the existing two-provider capacity. Passing only
@@ -65,7 +66,7 @@ export function TaskbarWidget({ initialWorkspace }: { initialWorkspace: Workspac
         providers.map((snapshot) => <ProviderColumn key={snapshot.provider} snapshot={snapshot} />)
       ) : (
         <span className="taskbar-unavailable">
-          {workspace.providers.length > 0 ? "Quota tracking off" : "No provider detected"}
+          {workspace.providers.length > 0 ? "No quota tracked" : "No provider detected"}
         </span>
       )}
     </main>

@@ -246,23 +246,9 @@ impl AppState {
         !settings.quota_disabled_providers.iter().any(|key| key == provider.key())
     }
 
-    /// How many columns the quick panel draws: every provider on display whose quota is
-    /// tracked. Quota is what that panel is, so one switched off takes no column there and
-    /// the window opens at the width of the columns that remain. The switch only reaches a
-    /// provider this machine can read, exactly as `workspace_snapshot` resolves it — one
-    /// whose usage arrives from another device keeps its column and says so in it.
-    fn quota_column_count(&self) -> usize {
-        let settings = self.settings();
-        let local = Self::local_providers();
-        self.enabled_providers()
-            .into_iter()
-            .filter(|provider| {
-                !local.contains(provider) || Self::quota_tracked(&settings, *provider)
-            })
-            .count()
-    }
-
-    /// The providers whose live quota may be read right now.
+    /// The providers whose live quota may be read right now, which are also the ones the
+    /// quick panel draws a column for. One known only through another device's usage has no
+    /// quota here to read or to draw.
     fn quota_providers(&self) -> Vec<ProviderKind> {
         let settings = self.settings();
         Self::local_providers()

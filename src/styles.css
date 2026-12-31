@@ -688,9 +688,10 @@ button { font: inherit; }
 .quick-provider-note { margin: 0; padding: 12px 13px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); background: var(--surface-inset); font-size: 11px; line-height: 1.5; }
 .quick-provider-header span { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .quota-section.compact { flex: none; border-color: var(--line); }
-.quota-section.compact .quota-row { min-height: 112px; grid-template-columns: minmax(0, 1fr) 86px; grid-template-areas: "label percent" "meter meter" "reset reset"; gap: 8px 14px; padding: 13px 15px; }
+.quota-section.compact .quota-row { min-height: 117px; grid-template-columns: minmax(0, 1fr) 86px; grid-template-areas: "label percent" "meter meter" "reset reset"; gap: 8px 14px; padding: 13px 15px; }
 .quota-section.compact .quota-label { grid-area: label; }
 .quota-section.compact .quota-label h2 { font-size: 14px; }
+.quota-section.compact .quota-label span { color: var(--muted); font-size: 10px; }
 .quota-section.compact .quota-meter { grid-area: meter; }
 .quota-section.compact .quota-percent { grid-area: percent; align-items: flex-end; }
 .quota-section.compact .quota-percent strong { font-size: 19px; }
@@ -706,12 +707,17 @@ button { font: inherit; }
 
 .quota-section.compact .reset-inventory strong { font-size: 13px; }
 .quota-section.compact .quota-empty { min-height: 100px; padding: 18px; }
-.quick-usage { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 5px; }
-.quick-usage > div { min-width: 0; padding: 11px 13px; display: flex; flex-direction: column; gap: 4px; }
+.quick-usage { display: grid; grid-template-columns: 1.5fr 0.8fr 1fr; border: 1px solid var(--line); border-radius: 5px; }
+.quick-usage > div { min-width: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .quick-usage > div + div { border-left: 1px solid var(--line); }
 .quick-usage span { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
 .quick-usage strong { overflow: hidden; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
-.quick-usage small { color: var(--muted); font-size: 9px; }
+.quick-usage small { overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.quick-week, .quick-detail { padding: 9px 12px; border: 1px solid var(--line); border-radius: 5px; }
+.quick-week { display: grid; gap: 4px; }
+.quick-week > div { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); color: var(--muted); font-size: 9px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.quick-week > div:first-child { color: var(--text); }
+.quick-detail { display: grid; gap: 6px; }
 /* The compact density: one narrow column whatever is enabled, so the providers stack and
    each quota window is drawn as the glance row the taskbar widget already uses. Only what
    differs from the standard density is written here. */
@@ -753,6 +759,7 @@ button { font: inherit; }
    the only size set here and the day columns keep their proportions to each other. */
 .quick-trend { width: 100%; height: 20px; display: block; }
 .quick-trend rect { fill: var(--series-1); }
+.quick-week .quick-trend { height: 40px; }
 /* One line each, and the numbers in a cell of their own at the right: only the model name
    may be cut short, and a percentage never sits at a different distance from the edge than
    the one above it. */
@@ -763,6 +770,14 @@ button { font: inherit; }
 .quick-model { grid-template-columns: minmax(0, 1fr) max-content; }
 .quick-model span { overflow: hidden; text-overflow: ellipsis; }
 .quick-model em { color: var(--text); font-style: normal; }
+/* At standard density a model has room for its bar and its tokens beside its share. */
+.quick-detail .quick-model { grid-template-columns: minmax(0, 1fr) 90px 40px 30px; gap: 8px; }
+.quick-detail .mini-track { height: 5px; align-self: center; }
+.quick-detail .quick-model strong { color: var(--text); font-weight: 600; text-align: right; }
+.quick-detail .quick-model em { text-align: right; }
+.quick-detail .quick-restart, .quick-detail .quick-model, .quick-tokens, .quick-read { font-size: 11px; }
+.quick-tokens, .quick-read { margin: 0; display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+.quick-tokens strong, .quick-read time { color: var(--text); font-weight: 600; }
 .quick-panel-shell.compact .quick-freshness { font-size: 10px; }
 .quick-panel-shell.compact .dashboard-link { min-height: 26px; font-size: 11px; gap: 6px; }
 .quick-panel-shell.compact .dashboard-link svg { width: 12px; height: 12px; }
