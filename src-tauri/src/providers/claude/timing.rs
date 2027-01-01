@@ -124,17 +124,33 @@ impl TimingReader {
     }
 }
 
-/// The most recent reply in a log whose timing can be worked out.
-pub fn latest(log: &Path) -> Option<RequestTiming> {
+fn tail_lines(log: &Path) -> Option<impl Iterator<Item = String>> {
     let mut file = File::open(log).ok()?;
     let length = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES))).ok()?;
-    let mut reader = TimingReader::default();
     // Split as bytes, because the tail can open in the middle of a character.
-    for line in BufReader::new(file.take(TAIL_BYTES)).split(b'\n').map_while(Result::ok) {
-        reader.read(&String::from_utf8_lossy(&line));
+    let lines = BufReader::new(file.take(TAIL_BYTES)).split(b'\n').map_while(Result::ok);
+    Some(lines.map(|line| String::from_utf8_lossy(&line).into_owned()))
+}
+
+/// The most recent reply in a log whose timing can be worked out.
+pub fn latest(log: &Path) -> Option<RequestTiming> {
+    let mut reader = TimingReader::default();
+    for line in tail_lines(log)? {
+        reader.read(&line);
     }
     reader.finish().pop()
+}
+
+/// When the server last answered the session a log belongs to, in epoch seconds.
+pub fn last_reply_at(log: &Path) -> Option<i64> {
+    tail_lines(log)?
+        .filter(|line| line.contains(r#""type":"assistant""#))
+        .filter_map(|line| serde_json::from_str::<ReplyRecord>(&line).ok())
+        // Claude Code writes its own error messages as replies, with no tokens in them.
+        .filter(|reply| reply.message.usage.output_tokens > 0)
+        .map(|reply| reply.timestamp.as_second())
+        .last()
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ const REFRESH_SECONDS: i64 = 10 * 60;
 
 /// Expiries closer than this are one run of a window: the server rounds them to the second,
 /// and a restart moves one by hours.
-const SAME_EXPIRY_SECONDS: i64 = 60;
+pub(super) const SAME_EXPIRY_SECONDS: i64 = 60;
 
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

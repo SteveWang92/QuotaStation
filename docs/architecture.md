@@ -61,8 +61,12 @@ is open, so it also keeps a short record of the windows it was handed — the fi
 reading of each window's run, for 35 days — which is what recovers restarts that happened
 while QuotaStation was closed.
 
-When the line shows output speed or time to first token, the command also reads the end of the
-session's log for the timestamps both are estimated from.
+Several sessions share one saved reading, and an idle session that is drawn again repeats the
+quota it was last told. Input that is behind the saved reading — less used in the same window,
+or an earlier window — therefore replaces it only when the session's log shows a reply since.
+
+The command reads the end of the session's log for that, and for the timestamps output speed
+and time to first token are estimated from when the line shows them.
 
 The status-line setting belongs to Claude Code, so QuotaStation changes it only after explicit
 confirmation. It will not replace a status line owned by another command, and removing the
