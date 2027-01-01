@@ -6,6 +6,7 @@ import { saveAppSettings, useAppSettings } from "../appSettings";
 import { errorMessage } from "../errors";
 import type {
   AppSettings,
+  DesktopWidgetSize,
   ProviderChoice,
   QuickPanelDensity,
   TaskbarDisplay,
@@ -15,6 +16,8 @@ import type {
 /** Every zone the webview knows. The core checks a choice against its own zone database and
  * refuses a name it does not know, which the card then reports. */
 const TIME_ZONES = Intl.supportedValuesOf("timeZone");
+
+const DESKTOP_WIDGET_OPACITIES = [60, 70, 80, 90, 100];
 
 /**
  * How the application sits on the machine: whether Windows starts it, whether it draws the
@@ -176,6 +179,18 @@ export function GeneralSettings() {
     }
   }, []);
 
+  const changeDesktopWidget = useCallback(async (patch: Partial<AppSettings>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await saveAppSettings(patch);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const changeSharing = useCallback(async (patch: Partial<AppSettings>) => {
     setBusy(true);
     setSharingError(null);
@@ -264,6 +279,7 @@ export function GeneralSettings() {
   }, []);
 
   const quotaDisabled = settings?.quotaDisabledProviders ?? [];
+  const desktopWidgetOff = busy || !settings?.desktopWidgetEnabled;
 
   return (
     <>
@@ -385,6 +401,59 @@ export function GeneralSettings() {
                 </select>
               </label>
             ) : null}
+            <label>
+              <input
+                type="checkbox"
+                checked={settings?.desktopWidgetEnabled ?? false}
+                disabled={busy || settings === null}
+                onChange={(event) =>
+                  void changeDesktopWidget({ desktopWidgetEnabled: event.target.checked })
+                }
+              />
+              Show the quota on the desktop
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={settings?.desktopWidgetLocked ?? false}
+                disabled={desktopWidgetOff}
+                onChange={(event) =>
+                  void changeDesktopWidget({ desktopWidgetLocked: event.target.checked })
+                }
+              />
+              Lock the desktop widget in place
+            </label>
+            <label>
+              Desktop widget size
+              <select
+                value={settings?.desktopWidgetSize ?? "medium"}
+                disabled={desktopWidgetOff}
+                onChange={(event) =>
+                  void changeDesktopWidget({
+                    desktopWidgetSize: event.target.value as DesktopWidgetSize,
+                  })
+                }
+              >
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+              </select>
+            </label>
+            <label>
+              Desktop widget opacity
+              <select
+                value={settings?.desktopWidgetOpacity ?? 80}
+                disabled={desktopWidgetOff}
+                onChange={(event) =>
+                  void changeDesktopWidget({ desktopWidgetOpacity: Number(event.target.value) })
+                }
+              >
+                {DESKTOP_WIDGET_OPACITIES.map((opacity) => (
+                  <option key={opacity} value={opacity}>
+                    {opacity}%
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           {providers.some((choice) => choice.accountName !== null) ? (
             <div className="sharing-fields account-names">

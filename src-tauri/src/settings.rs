@@ -43,6 +43,27 @@ pub enum QuickPanelDensity {
     Compact,
 }
 
+/// How wide the desktop widget's cards are, and with that whether there is room for usage
+/// under the quota.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopWidgetSize {
+    Small,
+    #[default]
+    Medium,
+}
+
+/// Where the user left the desktop widget.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct DesktopWidgetPosition {
+    /// The Windows device name, as [`AppSettings::taskbar_widget_display`].
+    pub display: String,
+    /// CSS pixels from the top left of the display's work area, so a change of scaling keeps
+    /// the place.
+    pub x: f64,
+    pub y: f64,
+}
+
 /// What the Claude Code status line shows, where, and how.
 ///
 /// Segments are named by string rather than by an enum so that a file naming a segment this
@@ -230,6 +251,19 @@ pub struct AppSettings {
     #[serde(default)]
     pub taskbar_widget_display: Option<String>,
     #[serde(default)]
+    pub desktop_widget_enabled: bool,
+    /// Locked, the widget lets every click through to the desktop under it.
+    #[serde(default)]
+    pub desktop_widget_locked: bool,
+    #[serde(default)]
+    pub desktop_widget_size: DesktopWidgetSize,
+    /// How opaque a card's background is, in percent. The readings on it are always opaque.
+    #[serde(default = "desktop_widget_opacity")]
+    pub desktop_widget_opacity: u8,
+    /// Unset means the primary display's top right corner.
+    #[serde(default)]
+    pub desktop_widget_position: Option<DesktopWidgetPosition>,
+    #[serde(default)]
     pub quick_panel_density: QuickPanelDensity,
     #[serde(default)]
     pub status_line_provider_labels: ProviderLabelStyle,
@@ -368,12 +402,21 @@ fn enabled() -> bool {
     true
 }
 
+fn desktop_widget_opacity() -> u8 {
+    80
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: crate::theme::ThemePreference::default(),
             taskbar_widget_enabled: enabled(),
             taskbar_widget_display: None,
+            desktop_widget_enabled: false,
+            desktop_widget_locked: false,
+            desktop_widget_size: DesktopWidgetSize::default(),
+            desktop_widget_opacity: desktop_widget_opacity(),
+            desktop_widget_position: None,
             quick_panel_density: QuickPanelDensity::default(),
             status_line_provider_labels: ProviderLabelStyle::default(),
             status_line_layout: StatusLineLayout::default(),
@@ -455,6 +498,8 @@ fn parse(content: &[u8]) -> serde_json::Result<AppSettings> {
         );
     }
     settings.status_line_layout = settings.status_line_layout.normalized();
+    // Below this the text no longer reads over every wallpaper.
+    settings.desktop_widget_opacity = settings.desktop_widget_opacity.clamp(60, 100);
     // A zone name this build does not know — edited by hand, or dropped from the zone
     // database — cannot be honoured, and is read as no choice made.
     if settings.time_zone.as_deref().is_some_and(|name| crate::clock::resolve(name).is_err()) {
@@ -534,6 +579,8 @@ mod tests {
             settings.taskbar_widget_display, None,
             "no display chosen means the primary one"
         );
+        assert!(!settings.desktop_widget_enabled, "the desktop widget waits to be asked for");
+        assert_eq!(settings.desktop_widget_opacity, 80);
         assert_eq!(settings.status_line_provider_labels, ProviderLabelStyle::Short);
         assert_eq!(settings.status_line_layout, StatusLineLayout::default());
         assert!(settings.notify_low_quota, "an unrecorded choice takes its default");
@@ -615,6 +662,15 @@ mod tests {
             theme: crate::theme::ThemePreference::Light,
             taskbar_widget_enabled: false,
             taskbar_widget_display: Some("\\\\.\\DISPLAY2".to_string()),
+            desktop_widget_enabled: true,
+            desktop_widget_locked: true,
+            desktop_widget_size: DesktopWidgetSize::Small,
+            desktop_widget_opacity: 60,
+            desktop_widget_position: Some(DesktopWidgetPosition {
+                display: "\\\\.\\DISPLAY2".to_string(),
+                x: 24.5,
+                y: 12.0,
+            }),
             quick_panel_density: QuickPanelDensity::Compact,
             status_line_provider_labels: ProviderLabelStyle::Full,
             status_line_layout: StatusLineLayout {

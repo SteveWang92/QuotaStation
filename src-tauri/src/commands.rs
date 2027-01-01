@@ -20,9 +20,9 @@ use crate::session_log::{self, SessionLog};
 use tauri::{Emitter, Manager, State};
 
 use crate::{
-    AppState, apply_theme, build_kind, diagnostic_export, domain, log, refresh, sanitize,
-    schedule_taskbar_widget_placement, set_taskbar_widget_visible, settings, storage, taskbar,
-    theme,
+    AppState, apply_theme, build_kind, desktop_widget, diagnostic_export, domain, log, refresh,
+    sanitize, schedule_taskbar_widget_placement, set_taskbar_widget_visible, settings, storage,
+    taskbar, theme,
 };
 
 #[tauri::command]
@@ -353,7 +353,7 @@ pub(crate) struct SettingsView {
 }
 
 impl SettingsView {
-    fn of(settings: AppSettings) -> Self {
+    pub(crate) fn of(settings: AppSettings) -> Self {
         Self {
             settings,
             resolved_time_zone: crate::clock::zone_name(),
@@ -379,6 +379,18 @@ fn settings_changes(previous: &AppSettings, next: &AppSettings) -> Vec<String> {
     }
     if previous.taskbar_widget_display != next.taskbar_widget_display {
         changes.push("taskbar display".to_string());
+    }
+    if previous.desktop_widget_enabled != next.desktop_widget_enabled {
+        changes.push(format!("desktop widget {}", on_off(next.desktop_widget_enabled)));
+    }
+    if previous.desktop_widget_locked != next.desktop_widget_locked {
+        changes.push(format!("desktop widget lock {}", on_off(next.desktop_widget_locked)));
+    }
+    if previous.desktop_widget_size != next.desktop_widget_size {
+        changes.push(format!("desktop widget size {:?}", next.desktop_widget_size));
+    }
+    if previous.desktop_widget_opacity != next.desktop_widget_opacity {
+        changes.push(format!("desktop widget opacity {}%", next.desktop_widget_opacity));
     }
     if previous.status_line_provider_labels != next.status_line_provider_labels {
         changes.push(format!("status line labels {:?}", next.status_line_provider_labels));
@@ -557,6 +569,9 @@ pub(crate) async fn set_app_settings(
         // The placement loop would move it within two seconds; doing it here makes the
         // choice answer immediately, which is what a person changing it is watching for.
         schedule_taskbar_widget_placement(&app);
+    }
+    if previous.desktop_widget_enabled || updated.desktop_widget_enabled {
+        desktop_widget::schedule(&app);
     }
     Ok(SettingsView::of(updated))
 }

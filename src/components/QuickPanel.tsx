@@ -1,13 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { logActivity } from "../activity";
 import { useAppSettings } from "../appSettings";
-import { bandGeometry } from "../charts";
-
 import { errorMessage } from "../errors";
 import {
-  formatAxisDate,
   formatCompactNumber,
   formatCurrency,
   formatDelta,
@@ -19,83 +16,19 @@ import {
 } from "../format";
 import { statusColor } from "../theme";
 import type { LimitResetEvent, ProviderSnapshot, WorkspaceSnapshot } from "../types";
+import { useReportedHeight } from "../useReportedHeight";
 import { useSnapshot } from "../useSnapshot";
 import { quotaProviders } from "../workspace";
-import { addDays, today } from "../zone";
 import { AccountDot } from "./AccountDot";
 import { ProviderSetup } from "./ProviderSetup";
 import { QuotaGlanceRow } from "./QuotaGlanceRow";
 import { latestPerWindow, QuotaSection } from "./QuotaSection";
-
-/** The coordinate space the sparkline is drawn in; the element scales it to the column. */
-const TREND_WIDTH = 100;
-const TREND_HEIGHT = 20;
+import { WeekTrend } from "./WeekTrend";
 
 /** How many of the day's models a column this narrow can name with their shares. */
 const COMPACT_MODELS = 2;
 /** The standard column has room for one more, each with its own bar. */
 const STANDARD_MODELS = 3;
-
-/**
- * A week of tokens as one row of columns, one per day and today at the right.
- *
- * The days are scaled against the busiest of the seven rather than against an axis: there is
- * no room for one here, and what a week is read for is its shape, which no axis changes. The
- * figures behind it are in the tooltip, or written over each column where `labelled`.
- */
-function WeekTrend({ snapshot, labelled }: { snapshot: ProviderSnapshot; labelled?: boolean }) {
-  const totals = snapshot.dailyTotals;
-  const peak = Math.max(0, ...totals);
-  // A week with nothing in it is a row of noughts, which says less than the line of usage
-  // below it already does.
-  if (peak === 0) return null;
-  const { barWidth, left } = bandGeometry(TREND_WIDTH, totals.length, TREND_WIDTH);
-  const last = today();
-  const dayOf = (index: number) => formatAxisDate(addDays(last, index - (totals.length - 1)));
-  const chart = (
-    <svg
-      className="quick-trend"
-      viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={`${snapshot.displayName} tokens over the last seven days`}
-    >
-      <title>
-        {totals.map((total, index) => `${dayOf(index)} ${formatCompactNumber(total)}`).join(" · ")}
-      </title>
-      {totals.map((total, index) => {
-        // A day that was used at all keeps a visible sliver, so a quiet day and an unused
-        // one are told apart rather than both reading as a gap.
-        const height = total === 0 ? 0 : Math.max(1, (total / peak) * TREND_HEIGHT);
-        return (
-          <rect
-            key={dayOf(index)}
-            x={left(index)}
-            y={TREND_HEIGHT - height}
-            width={barWidth}
-            height={height}
-          />
-        );
-      })}
-    </svg>
-  );
-  if (!labelled) return chart;
-  return (
-    <div className="quick-week">
-      <div aria-hidden="true">
-        {totals.map((total, index) => (
-          <span key={dayOf(index)}>{total === 0 ? "–" : formatCompactNumber(total)}</span>
-        ))}
-      </div>
-      {chart}
-      <div aria-hidden="true">
-        {totals.map((_, index) => (
-          <span key={dayOf(index)}>{dayOf(index)}</span>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 /**
  * When a quota window last restarted and what it stood at, which is what explains a
@@ -293,37 +226,6 @@ function ProviderColumn({ snapshot, providers }: ProviderColumnProps) {
   );
 }
 
-/**
- * The panel is a frameless window, so nothing trims it to its contents: without this it is
- * sized for the tallest case it might ever hold and everything shorter leaves dead space,
- * while everything taller scrolls. Reporting the rendered height lets the core grow the
- * window upwards from the tray instead, and the core clamps it to the work area — past
- * that the panel scrolls, because there is nowhere left to grow.
- */
-function useReportedHeight() {
-  const shell = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const element = shell.current;
-    if (!element) return;
-    let reported = 0;
-    const report = () => {
-      const height = Math.ceil(element.getBoundingClientRect().height);
-      // Resizing the window re-runs the observer, so a report has to be worth making or
-      // the two would trade single pixels back and forth forever.
-      if (height <= 0 || Math.abs(height - reported) < 2) return;
-      reported = height;
-      void invoke("set_quick_panel_height", { height }).catch(() => {});
-    };
-    const observer = new ResizeObserver(report);
-    observer.observe(element);
-    report();
-    return () => observer.disconnect();
-  }, []);
-
-  return shell;
-}
-
 export function QuickPanel({ initialWorkspace }: { initialWorkspace: WorkspaceSnapshot }) {
   const { workspace, error, loaded } = useSnapshot(initialWorkspace);
   const { settings } = useAppSettings();
@@ -333,7 +235,7 @@ export function QuickPanel({ initialWorkspace }: { initialWorkspace: WorkspaceSn
   const compact = settings?.quickPanelDensity === "compact";
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const shell = useReportedHeight();
+  const shell = useReportedHeight("set_quick_panel_height");
   const providers = quotaProviders(workspace.providers);
 
   const refresh = useCallback(async () => {

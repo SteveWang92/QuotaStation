@@ -29,7 +29,7 @@ Installed clients and local session files
                         │
                         ▼
      Dashboard, quick panel, taskbar widget,
-             and Claude Code status line
+     desktop widget, and Claude Code status line
 ```
 
 Every interface receives the same quota and usage data from the Rust core. This keeps
@@ -61,8 +61,12 @@ is open, so it also keeps a short record of the windows it was handed — the fi
 reading of each window's run, for 35 days — which is what recovers restarts that happened
 while QuotaStation was closed.
 
-When the line shows output speed or time to first token, the command also reads the end of the
-session's log for the timestamps both are estimated from.
+Several sessions share one saved reading, and an idle session that is drawn again repeats the
+quota it was last told. Input that is behind the saved reading — less used in the same window,
+or an earlier window — therefore replaces it only when the session's log shows a reply since.
+
+The command reads the end of the session's log for that, and for the timestamps output speed
+and time to first token are estimated from when the line shows them.
 
 The status-line setting belongs to Claude Code, so QuotaStation changes it only after explicit
 confirmation. It will not replace a status line owned by another command, and removing the
@@ -254,6 +258,12 @@ details. See [Multi-machine usage](multi-machine.md) for the file contents and s
   connection.
 - The taskbar widget reserves complete provider slots. If the selected taskbar is too narrow,
   the widget floats beside it instead of clipping a provider.
+- The desktop widget is a top-level window kept at the bottom of the window order. Show Desktop
+  raises Explorer's desktop window above it, so a hidden marker window stays at the bottom: while
+  the desktop is above the marker, the widget is made topmost, below every other topmost window.
+  The order is checked when the foreground window changes and four times a second, because
+  Windows announces no change when the desktop already had the foreground. The webview, the
+  marker and the checks exist only while the widget is on.
 
 ## Security and privacy
 

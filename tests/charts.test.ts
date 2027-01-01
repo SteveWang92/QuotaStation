@@ -9,6 +9,7 @@ import {
   hourlyUsageMatchesRange,
   labelStride,
   linePath,
+  ringArc,
   stackSegments,
   windowHours,
 } from "../src/charts";
@@ -207,5 +208,19 @@ describe("rolling window buckets", () => {
       "2026-08-12T00:00",
       "2026-08-12T01:00",
     ]);
+  });
+});
+
+describe("quota ring", () => {
+  it("fills in proportion to the reading and never past the whole ring", () => {
+    const share = (percent: number | null) => {
+      const { circumference, filled } = ringArc(percent, 30);
+      return filled / circumference;
+    };
+    expect(share(null)).toBe(0);
+    expect(share(0)).toBe(0);
+    expect(share(42)).toBeCloseTo(0.42);
+    expect(share(100)).toBe(1);
+    expect(share(130)).toBe(1);
   });
 });

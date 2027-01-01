@@ -210,3 +210,13 @@ export function labelStride(count: number, width: number, minSpacing = 74): numb
   if (count <= 1 || width <= 0) return 1;
   return Math.max(1, Math.ceil(count / Math.max(1, Math.floor(width / minSpacing))));
 }
+
+/**
+ * How much of a ring's circumference a quota percentage fills. A window with no reading fills
+ * none of it, and one past its allowance stops at the whole ring rather than starting again.
+ */
+export function ringArc(usedPercent: number | null, radius: number) {
+  const circumference = 2 * Math.PI * radius;
+  const share = Math.min(100, Math.max(0, usedPercent ?? 0)) / 100;
+  return { circumference, filled: circumference * share };
+}

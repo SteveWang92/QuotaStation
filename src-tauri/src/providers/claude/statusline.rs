@@ -191,7 +191,7 @@ struct Cost {
 /// Read strictly, unlike the fields around it: a bucket in a shape this build does not know
 /// leaves `rate_limits` absent as a whole, and an absent `rate_limits` keeps the stored
 /// reading rather than replacing it with half of one.
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 struct RateLimits {
     five_hour: Option<Bucket>,
     seven_day: Option<Bucket>,
@@ -386,7 +386,7 @@ pub fn run_bridge_if_requested() -> bool {
     let _ = std::io::stdin().read_to_string(&mut payload);
     let input = serde_json::from_str::<StatusLineInput>(&payload).ok();
     let account = accounts::current();
-    let limits = input.as_ref().and_then(|input| input.rate_limits.as_ref());
+    let reported = input.as_ref().and_then(|input| input.rate_limits);
     // This process has no console and no window, so the log is the only place it can say
     // whether Claude Code ran it and what the payload contained. Sizes and field presence
     // only: the payload also carries the session's own working context.
@@ -394,7 +394,7 @@ pub fn run_bridge_if_requested() -> bool {
         "status line bridge ran for {}: {} bytes, {}",
         account.key(),
         payload.len(),
-        match (input.is_some(), limits) {
+        match (input.is_some(), reported) {
             (false, _) => "unparsed",
             (true, None) => "no rate limits",
             // Named rather than counted, because which window is missing is the question a
@@ -408,8 +408,19 @@ pub fn run_bridge_if_requested() -> bool {
                 },
         }
     ));
-    if let Some(limits) = limits {
-        let now = jiff::Timestamp::now().as_second();
+    let now = jiff::Timestamp::now().as_second();
+    let limits = reported.map(|reported| {
+        let log = input.as_ref().and_then(|input| input.transcript_path.as_deref());
+        match stored_reading(account) {
+            Some(stored) => {
+                latest_limits(reported, &stored, now, || log.and_then(super::timing::last_reply_at))
+            }
+            None => reported,
+        }
+    });
+    if limits != reported {
+        crate::log::write("status line quota is older than the stored reading, which stands");
+    } else if let Some(limits) = limits {
         let reading = Reading {
             format_version: READING_FORMAT_VERSION,
             observed_at: now,
@@ -443,13 +454,61 @@ pub fn run_bridge_if_requested() -> bool {
         crate::log::write("status line reported no rate limits; the stored reading stands");
     }
     record_session(input.as_ref());
-    let line = status_line(&view_of(account, input.as_ref(), limits));
+    let line = status_line(&view_of(account, input.as_ref(), limits.as_ref()));
     // The line itself, because a status line that came out empty or wrong is the whole
     // complaint and Claude Code keeps no record of what it was handed. It carries the same
     // normalized quota vocabulary as every other line here and nothing from the session.
     crate::log::write(format!("status line rendered {} char(s): {line}", line.chars().count()));
     println!("{line}");
     true
+}
+
+/// The stored reading, unless a clock change since leaves its age unknown.
+fn stored_reading(account: Account) -> Option<Reading> {
+    let system_ms = jiff::Timestamp::now().as_millisecond();
+    load_raw_reading(account)
+        .ok()
+        .flatten()
+        .filter(|stored| age_of(stored, system_ms, crate::clock::monotonic_ms()).is_some())
+}
+
+/// What is known of the quota once a payload has arrived.
+///
+/// A payload repeats what the server told its own session last, and Claude Code renders an
+/// idle session again whenever its window is resized or focused. So a payload that is behind
+/// the stored reading counts only when its session has been answered since that reading:
+/// then the quota really did fall, as it does when the plan changes.
+fn latest_limits(
+    reported: RateLimits,
+    stored: &Reading,
+    now: i64,
+    replied_at: impl FnOnce() -> Option<i64>,
+) -> RateLimits {
+    let merged = RateLimits {
+        five_hour: further_along(stored.five_hour, reported.five_hour, now),
+        seven_day: further_along(stored.seven_day, reported.seven_day, now),
+    };
+    if merged == reported || replied_at().is_some_and(|at| at > stored.observed_at) {
+        reported
+    } else {
+        merged
+    }
+}
+
+/// The later of two readings of one window: the one that restarts later, or within one run of
+/// it the one with more used.
+fn further_along(stored: Option<Bucket>, reported: Option<Bucket>, now: i64) -> Option<Bucket> {
+    let running =
+        stored.and_then(|stored| Some((stored, stored.resets_at.filter(|at| *at > now)?)));
+    let Some((stored, stored_reset)) = running else { return reported };
+    let Some(reported) = reported else { return Some(stored) };
+    let moved = reported.resets_at.unwrap_or(0) - stored_reset;
+    let behind = if moved.abs() < super::reading_history::SAME_EXPIRY_SECONDS {
+        reported.used_percentage < stored.used_percentage
+    } else {
+        moved < 0
+    };
+    Some(if behind { stored } else { reported })
 }
 
 /// Tells the notification side what this session is called, which is the one thing the Stop
@@ -1153,8 +1212,8 @@ fn columns(parts: &[&str]) -> usize {
         .sum()
 }
 
-/// The quota windows this very payload reported, which are always newer than anything on
-/// disk: they describe the turn being rendered.
+/// The quota windows known once this payload arrived, which are never older than those in the
+/// summary.
 fn windows_from_payload(limits: Option<&RateLimits>) -> Vec<QuotaWindow> {
     let Some(limits) = limits else { return Vec::new() };
     [
@@ -1502,6 +1561,34 @@ mod tests {
         let now = 1_800_000_000;
         let old = Reading { observed_at: now - MAX_READING_AGE_SECS - 1, ..reading(now) };
         assert!(windows_from(&old, now).expect("old reading is ignored").is_empty());
+    }
+
+    #[test]
+    fn an_idle_session_does_not_bring_an_old_quota_back() {
+        let now = 1_800_000_000;
+        let bucket = |used, resets_in| {
+            Some(Bucket { used_percentage: Some(used), resets_at: Some(now + resets_in) })
+        };
+        let stored = Reading {
+            observed_at: now - 20,
+            five_hour: bucket(21.0, 3_600),
+            seven_day: bucket(87.0, 86_400),
+            ..reading(now)
+        };
+        let current = RateLimits { five_hour: stored.five_hour, seven_day: stored.seven_day };
+        let after = |reported, replied_at| latest_limits(reported, &stored, now, || replied_at);
+
+        // Its five-hour window has ended since, so the payload leaves that one out.
+        let old = RateLimits { five_hour: None, seven_day: bucket(19.0, 86_400) };
+        assert_eq!(after(old, Some(now - 100_000)), current);
+        assert_eq!(after(old, None), current, "nothing says it is newer");
+        assert_eq!(after(old, Some(now - 5)), old, "the server has just said so");
+
+        // A subagent's replies are not in the session's own log.
+        let more = RateLimits { five_hour: bucket(22.0, 3_600), ..current };
+        assert_eq!(after(more, None), more);
+        let restarted = RateLimits { five_hour: bucket(0.0, 20_000), ..current };
+        assert_eq!(after(restarted, None), restarted);
     }
 
     const HOUR_MS: i64 = 3_600_000;

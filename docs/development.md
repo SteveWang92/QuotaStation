@@ -247,7 +247,7 @@ A demo instance does not read any provider, watch session files, or refresh in t
 It runs beside the normal application and uses separate database and settings files, so it
 cannot replace or expose real history.
 
-The same fictional data appears in the dashboard, tray, quick panel, and taskbar widget. It
+The same fictional data appears in the dashboard, tray, quick panel, and both widgets. It
 includes a second Claude account, so everything that tells accounts apart can be seen without
 having two. The Claude Code buttons in Settings still act on the real configuration folders.
 

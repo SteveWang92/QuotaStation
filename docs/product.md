@@ -12,8 +12,8 @@ subscriptions. It answers three questions at a glance:
 2. How much local work, token usage, and API-equivalent value has accumulated over time?
 3. Is the displayed state current, stale, changed unexpectedly, or unavailable?
 
-Four surfaces — the tray quick panel, the taskbar status, Claude Code's status line, and the
-dashboard — display the same normalized snapshot with no provider logic of their own. The
+Five surfaces — the tray quick panel, the taskbar status, the desktop widget, Claude Code's
+status line, and the dashboard — display the same normalized snapshot with no provider logic of their own. The
 development focus is the Windows UI hierarchy rather than adding providers; a new provider is
 added only when Steve asks and there is an approved subscription or test path to test it
 against.
@@ -194,6 +194,24 @@ widget opens the same panel beside the widget.
 - The widget follows `SystemUsesLightTheme`, because it is drawn inside the taskbar.
 - A tracker plus top-level overlay that would remove the global hook was considered and not
   taken; the docked child is accepted.
+
+### Desktop widget
+
+- One card per provider with a tracked quota, on the desktop behind every window. Off by default.
+- A window QuotaStation draws, not a Rainmeter skin. A skin would read `quota-summary.json`,
+  which has no daily series, pace or status level, would be a second renderer beside the shared
+  model, and would need Rainmeter on every computer.
+- Not a child of `Progman` or `WorkerW`: an Explorer restart would destroy it, and it would sit
+  behind the icons where no click arrives. `docs/architecture.md` owns how it stays in sight
+  while the desktop is shown.
+- No acrylic: Windows may draw it as a solid colour in a window that is not active, which this
+  one almost never is. The opacity setting changes the card's surface alone, and the text
+  colours are chosen to read over any wallpaper at the lowest opacity offered.
+- Locked, it lets every click through to the icons under it, so it is unlocked in Settings.
+- It stays 12 CSS pixels inside the work area. Dragged near an edge it snaps to that gap, and
+  pushed past one it waits there until the pointer is on the next display.
+- Its place is kept as a display's device name and an offset in CSS pixels. A detached display
+  shows it at the primary display's top right without forgetting the choice.
 
 ### Claude Code status line
 

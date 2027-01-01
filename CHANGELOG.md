@@ -7,10 +7,18 @@ on `main`, with the matching section below as its notes.
 
 ## [Unreleased]
 
+### Added
+
+- An optional desktop widget shows each provider's quota behind every window, even after Win+D.
+
 ### Changed
 
 - The standard quick panel shows the week's trend, today's models, token types, pace and restarts.
 - Accounts signed in only on another computer appear in usage history, not among the quotas.
+
+### Fixed
+
+- Returning to an idle Claude Code session keeps the latest quota on every surface.
 
 ## [1.8.0] - 2026-12-30
 

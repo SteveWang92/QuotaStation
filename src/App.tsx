@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { logActivity } from "./activity";
 import { watchAppSettings } from "./appSettings";
 import { AccountDot } from "./components/AccountDot";
+import { DesktopWidget } from "./components/DesktopWidget";
 import { HistoryControls } from "./components/HistoryControls";
 import { ProviderSetup } from "./components/ProviderSetup";
 import { QuickPanel } from "./components/QuickPanel";
@@ -55,6 +56,10 @@ document.documentElement.classList.toggle("taskbar-window", IS_TASKBAR_WIDGET);
 document.documentElement.classList.toggle(
   "quick-panel-window",
   CURRENT_WINDOW_LABEL === "quick-panel",
+);
+document.documentElement.classList.toggle(
+  "desktop-widget-window",
+  CURRENT_WINDOW_LABEL === "desktop-widget",
 );
 watchTheme(IS_TASKBAR_WIDGET);
 watchAppSettings();
@@ -363,6 +368,8 @@ function Dashboard() {
 export default function App() {
   if (CURRENT_WINDOW_LABEL === "quick-panel")
     return <QuickPanel initialWorkspace={EMPTY_WORKSPACE} />;
+  if (CURRENT_WINDOW_LABEL === "desktop-widget")
+    return <DesktopWidget initialWorkspace={EMPTY_WORKSPACE} />;
   if (IS_TASKBAR_WIDGET) return <TaskbarWidget initialWorkspace={EMPTY_WORKSPACE} />;
   return <Dashboard />;
 }
